@@ -1,7 +1,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { CredentialInfo as CredentialView } from '@deepseek-ai/dsh-api-remotes/client'
-import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type {
   ConnectionHandle,
 } from '@deepseek-ai/dsh-client-connection/client'
@@ -65,7 +65,7 @@ export class HanaiClient {
   }
 
   async models(): Promise<ModelProviderGroup[]> {
-    const response = await this.ctx.remote.session.modelCatalog()
+    const response = await this.ctx.remote.models.catalog()
     if (!response.ok) throw new Error(response.error.message)
     return [...response.value.groups]
   }

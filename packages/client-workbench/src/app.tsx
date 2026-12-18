@@ -1,15 +1,24 @@
+import { DASHBOARD_PANELS, type DashboardPanelKey } from '../../contracts/src/index.ts'
+import { AiScreenerPage } from './ai-screener.tsx'
+import { StockDataPanel } from './stock-data.tsx'
+import { EmotionPage } from './emotion.tsx'
+import { MarketScanPage } from './market-scan.tsx'
+import { ResearchAssistantPage } from './research-assistant.tsx'
+import { MarketLadderPanels } from './market-ladder.tsx'
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react'
-import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type {
   BootstrapData,
   DashboardData,
+  Diagnostics,
   ExpertChat,
   Judgement,
   JudgementDetail,
@@ -26,6 +35,15 @@ import type {
 } from '../../contracts/src/index.ts'
 import { ChatPanel } from '../../client-chat/src/index.tsx'
 import { HanaiClient, type DefaultModelView } from './api.ts'
+import { MarketHistoryBar, snapshotDashboard, useMarketHistory } from './market-history.tsx'
+import { beijingMarketDate, MARKET_HISTORY_PANELS, marketDateFromMeta, marketHistoryPanel } from '../../contracts/src/market-history.ts'
+import { DOMESTIC_INDICES, GLOBAL_INDICES, type GlobalIndicesData } from '../../contracts/src/market-indices.ts'
+import { MacroPage } from './market-macro.tsx'
+import { MarketActivityPanel } from './market-activity.tsx'
+import { DistributionChart } from './market-distribution.tsx'
+import { useMarketSnapshot } from './market-snapshot.tsx'
+import { usePreviousTurnover } from './market-turnover.ts'
+import { MarketPanelStatus } from './market-panel-status.tsx'
 import {
   buildKlineOption,
   buildRadarOption,
@@ -39,38 +57,85 @@ import {
 } from './chart-options.ts'
 import { EChart } from './echarts.tsx'
 import { type KlineMaMode } from './kline-ma.ts'
+import { isMarketOpen, isMarketResting, useRefreshCooldown } from './market-hours.ts'
 import { MarkdownView } from './markdown.tsx'
-import { describeDataStatus } from './data-status.ts'
+import { PanelHead, PanelDataMeta, DataStateBadge, DataSourceText } from './panel-head.tsx'
+import { DataSources } from './data-sources.tsx'
 import { classForChange, dateTime, money, number, percent, quantity, ratio } from './format.ts'
 import styles from './styles.module.css'
 
-type TopPage = 'dashboard' | 'watch' | 'judgements' | 'expert-chats' | 'personas' | 'settings'
+type TopPage = 'emotion' | 'market-scan' | 'screener' | 'research' | 'macro' | 'dashboard' | 'watch' | 'judgements' | 'expert-chats' | 'personas' | 'settings'
 type AppRoute =
   | { page: TopPage }
   | { page: 'stock'; secId: string }
   | { page: 'judgement-detail'; judgementId: string }
   | { page: 'expert-chat-detail'; chatId: string }
+  | { page: 'research-detail'; chatId: string }
+  | { page: 'screener-detail'; chatId: string }
 type Notice = { id: number; kind: 'success' | 'error'; text: string }
 type JudgementLaunchRequest = { key: number; stock: SearchResult | null; masterId: string | null }
 
 const BRAND_NAME = 'Hanai Worth · 值见'
 
-const NAV: ReadonlyArray<{ page: TopPage; path: string; icon: string; label: string }> = [
-  { page: 'dashboard', path: '/dashboard', icon: '◈', label: '今日市场' },
-  { page: 'watch', path: '/watch', icon: '☆', label: '自选与发现' },
-  { page: 'judgements', path: '/judgements', icon: '研', label: '大师研判' },
-  { page: 'expert-chats', path: '/expert-chats', icon: '聊', label: '专家对谈' },
-  { page: 'personas', path: '/personas', icon: '◉', label: '专家中心' },
-  { page: 'settings', path: '/settings', icon: '⚙', label: '设置与诊断' },
-]
+const NAV_GROUPS = [
+  {
+    id: 'market', icon: '◈', label: '市场观察', items: [
+      { page: 'dashboard', path: '/dashboard', label: '今日市场' },
+      { page: 'macro', path: '/dashboard/macro', label: '宏观数据' },
+      { page: 'emotion', path: '/emotion', label: '情绪周期' },
+    ],
+  },
+  {
+    id: 'selection', icon: '☆', label: '选股工具', items: [
+      { page: 'watch', path: '/watch', label: '自选与发现' },
+      { page: 'market-scan', path: '/market-scan', label: '市场扫描' },
+      { page: 'screener', path: '/screener', label: 'AI选股' },
+    ],
+  },
+  {
+    id: 'research', icon: '◉', label: '研究与专家', items: [
+      { page: 'research', path: '/research', label: 'AI研究助手' },
+      { page: 'judgements', path: '/judgements', label: '大师研判' },
+      { page: 'expert-chats', path: '/expert-chats', label: '专家对谈' },
+      { page: 'personas', path: '/personas', label: '专家中心' },
+    ],
+  },
+] as const satisfies ReadonlyArray<{
+  id: string
+  icon: string
+  label: string
+  items: ReadonlyArray<{ page: TopPage; path: string; label: string }>
+}>
+
+function activeNavPage(route: AppRoute): TopPage | null {
+  switch (route.page) {
+    case 'judgement-detail': return 'judgements'
+    case 'expert-chat-detail': return 'expert-chats'
+    case 'screener-detail': return 'screener'
+    case 'research-detail': return 'research'
+    case 'stock': return null
+    default: return route.page
+  }
+}
+
+function navGroupFor(page: TopPage | null) {
+  return NAV_GROUPS.find(group => group.items.some(item => item.page === page))?.id ?? null
+}
 
 export interface HanaiWorkbenchProps {
   client: HanaiClient
+  onClose?: () => void
+  initialPath?: string
 }
 
-export function HanaiWorkbench({ client }: HanaiWorkbenchProps) {
+export function HanaiWorkbench({ client, onClose, initialPath }: HanaiWorkbenchProps) {
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null)
-  const [route, setRoute] = useState<AppRoute>(() => routeFromHash(window.location.hash))
+  const stockOrigin = useRef<AppRoute>({ page: 'dashboard' })
+  const [route, setRoute] = useState<AppRoute>(() => routeFromHash(initialPath ?? ''))
+  const activePage = activeNavPage(route)
+  const activeGroup = navGroupFor(activePage)
+  const [collapsedGroups, setCollapsedGroups] = useState<Array<(typeof NAV_GROUPS)[number]['id']>>([])
+  const navId = useId()
   const [searchOpen, setSearchOpen] = useState(false)
   const [launchRequest, setLaunchRequest] = useState<JudgementLaunchRequest | null>(null)
   const [loading, setLoading] = useState(true)
@@ -95,11 +160,8 @@ export function HanaiWorkbench({ client }: HanaiWorkbenchProps) {
     }
   }, [client])
 
-  const navigate = useCallback((path: string, replace = false) => {
-    const hash = `#${path}`
-    if (replace) window.history.replaceState(null, '', hash)
-    else if (window.location.hash !== hash) window.history.pushState(null, '', hash)
-    setRoute(routeFromHash(hash))
+  const navigate = useCallback((path: string) => {
+    setRoute(routeFromHash(`#${path}`))
     setSearchOpen(false)
   }, [])
 
@@ -111,16 +173,6 @@ export function HanaiWorkbench({ client }: HanaiWorkbenchProps) {
   useEffect(() => {
     document.title = `${routeTitle(route)} — ${BRAND_NAME}`
   }, [route])
-  useEffect(() => {
-    if (window.location.hash === '' || window.location.hash === '#') navigate('/dashboard', true)
-    const syncRoute = () => setRoute(routeFromHash(window.location.hash))
-    window.addEventListener('hashchange', syncRoute)
-    window.addEventListener('popstate', syncRoute)
-    return () => {
-      window.removeEventListener('hashchange', syncRoute)
-      window.removeEventListener('popstate', syncRoute)
-    }
-  }, [navigate])
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -144,39 +196,67 @@ export function HanaiWorkbench({ client }: HanaiWorkbenchProps) {
   }, [])
   const clearLaunchRequest = useCallback(() => setLaunchRequest(null), [])
 
-  if (loading) return <Splash title="正在启动 Hanai Worth" detail="连接本地价值研究工作台…" />
+  if (loading) return <Splash title="正在启动 Hanai Worth" detail="连接本地价值研究工作台…" action={onClose && <button onClick={onClose}>返回 DSH</button>} />
   if (fatal !== null || bootstrap === null) {
-    return <Splash title="Hanai Worth 暂时无法启动" detail={fatal ?? '未知错误'} action={<button onClick={() => void reload()}>重新连接</button>} />
+    return <Splash title="Hanai Worth 暂时无法启动" detail={fatal ?? '未知错误'} action={<div className={styles['splashActions']}><button onClick={() => void reload()}>重新连接</button>{onClose && <button onClick={onClose}>返回 DSH</button>}</div>} />
   }
 
-  const openStock = (stock: Pick<SecurityMaster, 'secId'>) => navigate(`/stock/${encodeURIComponent(stock.secId)}`)
+  const openStock = (stock: Pick<SecurityMaster, 'secId'>) => {
+    if (route.page !== 'stock') stockOrigin.current = route
+    navigate(`/stock/${encodeURIComponent(stock.secId)}`)
+  }
   const openJudgement = (id: string) => navigate(`/judgements/${encodeURIComponent(id)}`)
   const openExpertChat = (id: string) => navigate(`/expert-chats/${encodeURIComponent(id)}`)
-  const activePage = route.page === 'judgement-detail'
-    ? 'judgements'
-    : route.page === 'expert-chat-detail'
-      ? 'expert-chats'
-      : route.page === 'stock' ? null : route.page
-
   return (
-    <div className={styles['app']} data-theme={bootstrap.theme} data-hanai-root>
+    <div className={styles['app']} data-theme={bootstrap.theme} data-page={route.page} data-hanai-root>
       <aside className={styles['sidebar']}>
         <button className={styles['brand']} onDoubleClick={() => navigate('/dashboard')} aria-label={BRAND_NAME}>
           <BrandMark />
           <span className={styles['brandCopy']}><strong>Hanai</strong><small>WORTH · 值见</small></span>
         </button>
         <nav className={styles['nav']} aria-label="主导航">
-          {NAV.map(item => (
-            <button
-              key={item.page}
-              className={activePage === item.page ? styles['navActive'] : ''}
-              onClick={() => navigate(item.path)}
-              aria-current={activePage === item.page ? 'page' : undefined}
-            >
-              <span className={styles['navIcon']}>{item.icon}</span>
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {NAV_GROUPS.map(group => {
+            const expanded = !collapsedGroups.includes(group.id)
+            const submenuId = `${navId}-${group.id}`
+            return (
+              <div key={group.id}>
+                <button
+                  type="button"
+                  className={activeGroup === group.id ? styles['navGroupActive'] : undefined}
+                  aria-expanded={expanded}
+                  aria-controls={submenuId}
+                  onClick={() => setCollapsedGroups(groups => groups.includes(group.id)
+                    ? groups.filter(id => id !== group.id)
+                    : [...groups, group.id])}
+                >
+                  <span className={styles['navIcon']} aria-hidden="true">{group.icon}</span>
+                  <span>{group.label}</span>
+                  <span className={styles['navChevron']} aria-hidden="true" />
+                </button>
+                <ul id={submenuId} className={styles['navSubmenu']} hidden={!expanded}>
+                  {group.items.map(item => (
+                    <li key={item.page}>
+                      <button
+                        type="button"
+                        className={activePage === item.page ? styles['navActive'] : undefined}
+                        onClick={() => navigate(item.path)}
+                        aria-current={activePage === item.page ? 'page' : undefined}
+                      >{item.label}</button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )
+          })}
+          <button
+            type="button"
+            className={activePage === 'settings' ? styles['navActive'] : undefined}
+            onClick={() => navigate('/settings')}
+            aria-current={activePage === 'settings' ? 'page' : undefined}
+          >
+            <span className={styles['navIcon']} aria-hidden="true">⚙</span>
+            <span>设置与诊断</span>
+          </button>
         </nav>
       </aside>
 
@@ -188,6 +268,11 @@ export function HanaiWorkbench({ client }: HanaiWorkbenchProps) {
             <kbd>⌘K</kbd>
           </button>
           <div className={styles['topbarActions']}>
+            {route.page === 'stock' && (
+              <button className={styles['toolbarButton']} title="返回上一页" aria-label="返回上一页" onClick={() => setRoute(stockOrigin.current)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7" /></svg>
+              </button>
+            )}
             <FullscreenToggle />
             <ThemeToggle
               theme={bootstrap.theme}
@@ -198,10 +283,16 @@ export function HanaiWorkbench({ client }: HanaiWorkbenchProps) {
                   .catch(error => notify(messageOf(error), 'error'))
               }}
             />
+            {onClose && (
+              <button className={styles['toolbarButton']} title="返回 DSH" aria-label="返回 DSH" onClick={onClose}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" /></svg>
+              </button>
+            )}
           </div>
         </header>
 
         <main className={styles['content']}>
+          {route.page === 'macro' && <MacroPage client={client} theme={bootstrap.theme} />}
           {route.page === 'dashboard' && <DashboardPage client={client} theme={bootstrap.theme} onStock={openStock} notify={notify} />}
           {route.page === 'watch' && <WatchPage client={client} groups={bootstrap.groups} onGroups={setGroups} onStock={openStock} notify={notify} />}
           {route.page === 'stock' && (
@@ -234,6 +325,10 @@ export function HanaiWorkbench({ client }: HanaiWorkbenchProps) {
           {route.page === 'judgement-detail' && (
             <JudgementDetailPage client={client} id={route.judgementId} onBack={() => navigate('/judgements')} onRetry={(stock, masterId) => { setLaunchRequest({ key: Date.now(), stock, masterId }); navigate('/judgements') }} notify={notify} />
           )}
+          {route.page === 'emotion' && <EmotionPage client={client} onStock={openStock} />}
+          {route.page === 'market-scan' && <MarketScanPage client={client} onStock={openStock} />}
+          {(route.page === 'screener' || route.page === 'screener-detail') && <AiScreenerPage onDataSettings={() => navigate('/settings')} groups={bootstrap.groups} onGroups={setGroups} onStock={openStock} client={client} selectedId={route.page === 'screener-detail' ? route.chatId : null} onOpen={id => navigate(`/screener/${encodeURIComponent(id)}`)} onHome={() => navigate('/screener')} />}
+          {(route.page === 'research' || route.page === 'research-detail') && <ResearchAssistantPage key="research" client={client} selectedId={route.page === 'research-detail' ? route.chatId : null} onOpen={id => navigate(`/research/${encodeURIComponent(id)}`)} onHome={() => navigate('/research')} />}
           {(route.page === 'expert-chats' || route.page === 'expert-chat-detail') && (
             <ExpertChatsPage
               client={client}
@@ -281,59 +376,74 @@ export function HanaiWorkbench({ client }: HanaiWorkbenchProps) {
 }
 
 function DashboardPage({ client, theme, onStock, notify }: { client: HanaiClient; theme: ThemeId; onStock: (stock: SearchResult) => void; notify: Notify }) {
-  const [data, setData] = useState<DashboardData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [refreshError, setRefreshError] = useState<string | null>(null)
+  const history = useMarketHistory(client)
+  const historical = history.selectedDate !== null
+  const live = useMarketSnapshot(client, historical)
+  useEffect(() => { if (live.data?.id) void history.reloadIndex() }, [live.data?.id, history.reloadIndex])
+  const restingSnapshot = live.data?.snapshot ?? null
+  const selectedSnapshot = historical ? history.snapshot : restingSnapshot
+  const archived = historical || isMarketResting()
+  const data = historical ? history.dashboard : snapshotDashboard(selectedSnapshot)
+  const breadth = marketHistoryPanel(selectedSnapshot, 'breadth')
+  const global = marketHistoryPanel(selectedSnapshot, 'global.indices')
+  const arms = marketHistoryPanel(selectedSnapshot, 'arms')
+  const issues = historical ? {} : live.data?.errors ?? {}
+  const loading = historical ? history.loading : live.loading
+  const refreshing = live.refreshing
+  const refreshError = live.error
+  const breadthLoading = loading
+  const breadthFailed = Boolean(issues.breadth)
+  const globalFailed = Boolean(issues['global.indices'])
+  const armsFailed = Boolean(issues.arms)
+  const armsPending = loading
+  const distribution = { data: marketHistoryPanel(selectedSnapshot, 'distribution'), failed: Boolean(issues.distribution), pending: loading }
+  const ladder = { data: marketHistoryPanel(selectedSnapshot, 'ladder'), failed: Boolean(issues.ladder), pending: loading }
+  const failedDashboardPanels = new Set(DASHBOARD_PANELS.filter(key => issues[key]))
   const [rank, setRank] = useState<keyof DashboardData['ranks']>('gainers')
   const [sectorType, setSectorType] = useState<'industry' | 'concept'>('industry')
   const [sectorLoading, setSectorLoading] = useState(false)
+  const previousTurnover = usePreviousTurnover(client, historical ? history.selectedDate : data === null ? null : marketDateFromMeta(data.overview.meta), history.snapshots, live.data?.id ?? '')
   const [drill, setDrill] = useState<{ code: string; name: string; stocks: StockQuote[] | null; meta: ProviderMeta | null } | null>(null)
   const drillGeneration = useRef(0)
-  const drillController = useRef<AbortController | null>(null)
-  const load = useCallback(async (refresh = false) => {
-    if (refresh) setRefreshing(true)
-    try {
-      setData(await client.call('dashboard.get', { refresh }))
-      setRefreshError(null)
-    } catch (error) {
-      const message = messageOf(error)
-      setRefreshError(message)
-      if (refresh) notify(message, 'error')
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
-  }, [client, notify])
-
   useEffect(() => {
-    void load()
-    const timer = window.setInterval(() => void load(), 30_000)
-    return () => window.clearInterval(timer)
-  }, [load])
-  useEffect(() => () => {
-    drillGeneration.current += 1
-    drillController.current?.abort()
-  }, [])
-
+    setDrill(null)
+    drillGeneration.current++
+  }, [history.selectedDate])
+  useEffect(() => () => { drillGeneration.current++ }, [])
+  useEffect(() => {
+    if (historical) return
+    setDrill(previous => {
+      if (!previous) return null
+      const panel = marketHistoryPanel(restingSnapshot, `sector:${previous.code}`)
+      return panel ? { ...previous, stocks: panel.stocks, meta: panel.meta } : previous
+    })
+  }, [historical, restingSnapshot])
   const palette = useMemo(() => getChartPalette(theme), [theme])
   const sector = data === null ? null : sectorType === 'industry' ? data.industry : data.concept
   const treemapOption = useMemo(() => buildTreemapOption(sector, palette), [palette, sector])
   const legendStops = useMemo(() => treemapLegendStops(palette), [palette])
 
-  if (loading && data === null) return <Page><PageSkeleton cards={6} /></Page>
+  const selectDate = (date: string | null) => {
+    drillGeneration.current += 1
+    setDrill(null)
+    history.selectDate(date)
+  }
+  const dateBar = <MarketHistoryBar history={history} onSelect={selectDate} />
+  const missingPanels = historical ? history.missing.filter(key => !key.startsWith('macro.')) : []
+  if ((historical ? history.loading : loading) && data === null) return <Page><PageHeader title="今日市场" className={styles['marketPageHeader'] ?? ''} action={dateBar} /><PageSkeleton cards={6} /></Page>
+  if (historical && data === null) return <Page><PageHeader title="今日市场" className={styles['marketPageHeader'] ?? ''} action={dateBar} /><Empty title={history.error === null ? '该日期暂无历史记录' : '历史记录读取失败'} detail={history.error ?? '历史从成功归档的数据积累；未保存的日期无法还原，页面不会补入实时数据。'} action={<button className={styles['button']} onClick={() => history.selectDate(history.selectedDate)}>重新读取</button>} /></Page>
   if (data === null) {
-    return <Page><PageHeader title="今日市场" /><Empty title="市场数据暂不可用" detail={refreshError ?? '行情源尚未返回可用数据。'} action={<button className={styles['button']} onClick={() => void load(true)}>重新加载</button>} /></Page>
+    return <Page><PageHeader title="今日市场" className={styles['marketPageHeader'] ?? ''} action={dateBar} /><Empty title="市场数据暂不可用" detail={refreshError ?? '行情源尚未返回可用数据。'} action={<button className={styles['button']} onClick={() => void live.refresh()}>重新加载</button>} /></Page>
   }
 
-  const breadth = data.overview.breadth
-  const limitUp = Math.max(0, breadth.limitUp ?? 0)
-  const limitDown = Math.max(0, breadth.limitDown ?? 0)
+  const breadthMeta = breadth?.meta
+  const limitUp = Math.max(0, breadth?.limitUp ?? 0)
+  const limitDown = Math.max(0, breadth?.limitDown ?? 0)
   const breadthSegments = {
     limitUp,
-    up: Math.max(0, (breadth.up ?? 0) - limitUp),
-    flat: Math.max(0, breadth.flat ?? 0),
-    down: Math.max(0, (breadth.down ?? 0) - limitDown),
+    up: Math.max(0, (breadth?.up ?? 0) - limitUp),
+    flat: Math.max(0, breadth?.flat ?? 0),
+    down: Math.max(0, (breadth?.down ?? 0) - limitDown),
     limitDown,
   }
   const breadthTotal = Object.values(breadthSegments).reduce((sum, value) => sum + value, 0)
@@ -341,26 +451,28 @@ function DashboardPage({ client, theme, onStock, notify }: { client: HanaiClient
   const openSector = (params: unknown) => {
     const target = treemapTargetFromEvent(params)
     if (target === null) return
+    const stored = marketHistoryPanel(selectedSnapshot, `sector:${target.sectorCode}`)
+    if (historical || (archived && stored !== null)) {
+      setDrill({ code: target.sectorCode, name: target.name, stocks: stored?.stocks ?? [], meta: stored?.meta ?? null })
+      return
+    }
     const generation = ++drillGeneration.current
-    drillController.current?.abort()
-    const controller = new AbortController()
-    drillController.current = controller
     setDrill({ code: target.sectorCode, name: target.name, stocks: null, meta: null })
-    void client.call('sector.stocks', { sectorCode: target.sectorCode }, controller.signal)
+    void live.selectSector(target.sectorCode)
       .then(result => {
-        if (controller.signal.aborted || generation !== drillGeneration.current) return
-        setDrill({ code: target.sectorCode, name: target.name, stocks: result.stocks, meta: result.meta })
+        if (generation !== drillGeneration.current) return
+        const panel = marketHistoryPanel(result?.snapshot ?? null, `sector:${target.sectorCode}`)
+        if (!panel) throw new Error('统一快照尚无该板块成分')
+        setDrill({ code: target.sectorCode, name: target.name, stocks: panel.stocks, meta: panel.meta })
       })
       .catch(error => {
-        if (controller.signal.aborted || generation !== drillGeneration.current) return
+        if (generation !== drillGeneration.current) return
         setDrill(null)
         notify(messageOf(error), 'error')
       })
   }
   const closeDrill = () => {
     drillGeneration.current += 1
-    drillController.current?.abort()
-    drillController.current = null
     setDrill(null)
   }
   const selectSectorType = (type: 'industry' | 'concept') => {
@@ -371,27 +483,29 @@ function DashboardPage({ client, theme, onStock, notify }: { client: HanaiClient
     window.setTimeout(() => setSectorLoading(false), 0)
   }
 
-  return <Page>
+  return <Page snapshotId={historical ? undefined : live.data?.id}>
     <PageHeader
       title="今日市场"
-      meta={<><DataStateBadge meta={data.overview.meta} marketStatus={data.overview.marketStatus} refreshFailed={refreshError !== null} /><DataSourceText meta={data.overview.meta} /></>}
-      action={<button className={`${styles['button']} ${styles['buttonGhost']}`} disabled={refreshing} onClick={() => void load(true)}>{refreshing ? '刷新中' : '刷新'}</button>}
+      className={styles['marketPageHeader'] ?? ''}
+      meta={historical ? <span>历史快照 · {history.selectedDate}</span> : isMarketResting() && restingSnapshot !== null && refreshError === null ? <span>休市缓存 · {restingSnapshot.date}</span> : <MarketPanelStatus items={[{ label: '行情', meta: data.overview.meta, failed: refreshError !== null, ...(refreshError ? { message: refreshError } : {}) }]} />}
+      action={<>{dateBar}{historical ? <button className={styles['button']} onClick={() => history.selectDate(history.selectedDate)}>重新读取历史</button> : <button className={`${styles['button']} ${styles['buttonGhost']}`} disabled={refreshing || live.cooldown > 0} onClick={() => void live.refresh()} aria-label="手动刷新今日市场">{refreshing ? '刷新中' : live.cooldown === 0 ? (isMarketOpen() ? '刷新' : '补齐收盘数据') : `刷新 ${live.cooldown}s`}</button>}</>}
     />
-    {refreshError !== null && <div className={styles['errorCard']}><b>行情获取失败：</b>{refreshError}<span>请检查网络后点击刷新；其他面板保留最近成功的数据。</span></div>}
+    {archived && missingPanels.length > 0 && <div className={styles['errorCard']} role="status">历史记录不完整：有 {missingPanels.length} 个面板未保存，仅展示该日期已有的记录。</div>}
+    {!historical && refreshError !== null && <div className={styles['errorCard']}><b>行情获取失败：</b>{refreshError}<span>请检查网络后点击刷新；其他面板保留最近成功的数据。</span></div>}
+    {archived && data.overview.indices.length === 0 && <Empty compact title="该日期未保存指数面板" detail="其余已保存面板仍可查看。" />}
 
-    <div className={styles['indexGrid']}>
-      {data.overview.indices.map(index => (
-        <article className={`${styles['card']} ${styles['indexCard']} ${styles[classForChange(index.changePct)]}`} key={index.code}>
-          <div className={styles['indexName']}>{index.name}</div>
-          <div className={styles['indexPrice']}>{number(index.price)}</div>
-          <div className={styles['indexChange']}><span>{signedNumber(index.change)}</span><span>{percent(index.changePct)}</span></div>
-          <div className={styles['indexAmount']}>成交 {money(index.amount)}</div>
-        </article>
-      ))}
-    </div>
+    <MarketIndexPanel overview={data.overview} global={global} historical={historical} archived={archived} refreshFailed={!historical && failedDashboardPanels.has('overview')} globalFailed={globalFailed} />
 
+    <div className={`${styles['dashboardMainGrid']} ${styles['marketContextGrid']}`}>
+    <MarketActivityPanel snapshot={selectedSnapshot} historical={historical} palette={palette} pending={loading} errors={issues} />
     <article className={`${styles['card']} ${styles['breadthCard']}`}>
-      <PanelHead title="市场宽度" hint="东方财富口径 · 沪深北非 ST" extra={<span className={styles['metaText']}>两市成交 {money(breadth.totalAmount)}</span>} />
+      <PanelHead title="市场宽度" meta={<MarketPanelStatus historical={historical} items={[
+        { label: '涨跌家数', meta: breadthMeta, failed: !historical && breadthFailed },
+        { label: 'TRIN', meta: arms?.meta, failed: !historical && armsFailed, ...(issues.arms ? { message: issues.arms } : {}) },
+        { label: '涨跌分布', meta: distribution.data?.meta, failed: distribution.failed },
+        { label: '昨日成交', failed: previousTurnover.error !== null, ...(previousTurnover.error ? { message: previousTurnover.error } : {}) },
+      ]} />} />
+      <section className={styles['breadthSection']} aria-label="涨跌家数分布">
       {breadthTotal > 0 ? <>
         <div className={styles['breadthBar']} aria-label="涨停、上涨、平盘、下跌、跌停分布">
           {([
@@ -409,51 +523,100 @@ function DashboardPage({ client, theme, onStock, notify }: { client: HanaiClient
           <span className={styles['down']}>下跌 <b>{breadthSegments.down}</b></span>
           <span className={styles['limitDown']}>跌停 <b>{breadthSegments.limitDown}</b></span>
         </div>
-      </> : <Empty compact title="暂无涨跌分布数据" detail="行情源尚未返回市场宽度。" />}
+      </> : breadthLoading ? <div className={styles['breadthStats']} aria-label="市场宽度加载中"><span className={styles['cellSkeleton']} /></div>
+        : <Empty compact title={archived ? '该日期未保存市场宽度' : '市场宽度暂不可用'} detail={archived ? '历史视图不会调用实时接口补齐。' : '行情源尚未返回市场宽度。'} />}
+      <dl className={`${styles['armsMetrics']} ${styles['turnoverMetrics']}`} aria-label="两市成交对比">
+        <div><dt>两市成交</dt><dd>{money(data.overview.breadth.totalAmount)}</dd></div>
+        <div><dt>昨日成交</dt><dd>{money(previousTurnover.data?.breadth.totalAmount ?? null)}</dd></div>
+      </dl>
+      </section>
+      <section className={styles['breadthSection']} aria-label="涨跌幅分布">
+      {distribution.data ? <DistributionChart data={distribution.data} theme={theme} />
+        : <Empty compact title={historical ? '该日期未保存涨跌分布' : distribution.pending ? '涨跌分布加载中' : '涨跌分布暂不可用'} detail="A 股含 ST · 九档涨跌幅区间，不代表涨跌停家数。" />}
+      </section>
+      <div className={styles['armsSummary']} aria-label="成交额版阿姆氏指标">
+        <dl className={styles['armsMetrics']}>
+          <div><dt>TRIN · 公式1</dt><dd>{arms?.point.trin == null ? '—' : arms.point.trin.toFixed(2)}</dd></div>
+          <div><dt>公式2 <small>等价</small></dt><dd>{arms?.point.trin == null ? '—' : arms.point.trin.toFixed(2)}</dd></div>
+          <div><dt>涨跌比</dt><dd>{arms?.point.adRatio == null ? '—' : arms.point.adRatio.toFixed(2)}</dd></div>
+          <div><dt>成交额比</dt><dd>{arms?.point.amountRatio == null ? '—' : arms.point.amountRatio.toFixed(2)}</dd></div>
+        </dl>
+        {arms ? <div className={styles['armsFlows']}>
+          <span><span className={styles['up']}>上涨</span><b>{arms.point.upCount.toLocaleString('zh-CN')}<small> 家</small></b><span>{money(arms.point.upAmount)}</span></span>
+          <span><span className={styles['down']}>下跌</span><b>{arms.point.downCount.toLocaleString('zh-CN')}<small> 家</small></b><span>{money(arms.point.downAmount)}</span></span>
+          {arms.point.estimated && <small>成交额含估算值</small>}
+        </div> : <div className={styles['armsFlows']}>{historical ? '该日期未保存' : armsPending ? '加载中' : '数据不可用'}</div>}
+      </div>
     </article>
+    </div>
+
+    <MarketLadderPanels data={ladder.data} historical={historical} failed={ladder.failed} pending={ladder.pending} onStock={onStock} />
 
     <div className={styles['dashboardMainGrid']}>
       <article className={`${styles['card']} ${styles['treemapCard']}`}>
         <PanelHead
           title={drill === null ? '板块热力' : `板块热力 · ${drill.name}`}
+          meta={<MarketPanelStatus historical={historical} items={[{ label: drill === null ? '板块热力' : '板块成分', meta: drill === null ? sector?.meta : drill.meta, failed: !historical && ((drill === null ? failedDashboardPanels.has(sectorType) : Boolean(issues[`sector:${drill.code}`])) || (!archived && (drill === null ? sector?.meta : drill.meta)?.cacheState === 'stale')) }]} />}
           extra={drill === null ? <div className={styles['buttonGroup']}>
             <button className={sectorType === 'industry' ? styles['buttonSelected'] : styles['button']} disabled={sectorLoading} onClick={() => selectSectorType('industry')}>行业</button>
             <button className={sectorType === 'concept' ? styles['buttonSelected'] : styles['button']} disabled={sectorLoading} onClick={() => selectSectorType('concept')}>概念</button>
           </div> : <button className={styles['button']} onClick={closeDrill}>← 返回板块</button>}
         />
         {drill === null ? <div className={styles['treemapBody']}>
-          <div className={styles['dataStrip']}><DataStateBadge meta={sector?.meta} liveCapable={sector?.meta.sourceTimestamp !== null} /><DataSourceText meta={sector?.meta} /></div>
-          {treemapOption === null ? <Empty compact title="暂无板块热力数据" detail={sector?.meta.cacheState === 'unavailable' ? '板块数据源暂不可用，其余行情可继续查看。' : '等待板块成交额与涨跌幅。'} /> : <EChart option={treemapOption} {...(styles['treemapChart'] === undefined ? {} : { className: styles['treemapChart'] })} ariaLabel="板块成交额热力图" onChartClick={openSector} />}
+          {treemapOption === null ? <Empty compact title={archived ? '该日期未保存此板块热力' : '暂无板块热力数据'} detail={archived ? '历史视图不会补入当前板块数据。' : sector?.meta.cacheState === 'unavailable' ? '板块数据源暂不可用，其余行情可继续查看。' : '等待板块成交额与涨跌幅。'} /> : <EChart option={treemapOption} {...(styles['treemapChart'] === undefined ? {} : { className: styles['treemapChart'] })} ariaLabel="板块成交额热力图" onChartClick={openSector} />}
           <div className={styles['treemapLegend']}>
             <span>涨</span>
             {legendStops.map(stop => <i key={stop.value} style={{ background: stop.color }} title={stop.title} />)}
             <span>跌</span>
             <small>面积 = 板块成交额（个股可重叠）· 其他固定</small>
           </div>
-        </div> : <SectorDrill drill={drill} onStock={onStock} />}
+        </div> : <SectorDrill drill={drill} onStock={onStock} historical={historical} />}
       </article>
 
       <article className={`${styles['card']} ${styles['rankCard']}`}>
-        <PanelHead title="榜单" extra={<div className={styles['buttonGroup']}>
+        <PanelHead title="榜单" meta={<MarketPanelStatus historical={historical} items={[{ label: '榜单', meta: data.rankSources?.[rank], failed: !historical && (failedDashboardPanels.has(('rank.' + rank) as DashboardPanelKey) || (!archived && data.rankSources?.[rank]?.cacheState === 'stale')) }]} />} extra={<div className={styles['buttonGroup']}>
           {([['gainers', '涨幅榜'], ['losers', '跌幅榜'], ['amount', '成交额'], ['turnover', '换手率']] as const).map(([id, label]) => <button key={id} className={rank === id ? styles['buttonSelected'] : styles['button']} onClick={() => setRank(id)}>{label}</button>)}
         </div>} />
         <div className={styles['rankBody']}>
-          {data.rankSources !== undefined && <div className={styles['dataStrip']}><DataStateBadge meta={data.rankSources[rank]} liveCapable={data.rankSources[rank].sourceTimestamp !== null} /><DataSourceText meta={data.rankSources[rank]} /></div>}
           <table className={styles['dataTable']}>
             <thead><tr><th>名称</th><th>最新价</th><th>涨跌幅</th><th>{rank === 'turnover' ? '换手率' : '成交额'}</th></tr></thead>
             <tbody>{data.ranks[rank].map(item => <tr key={item.secId} onClick={() => onStock(toSearchResult(item))}><td><b>{item.name}</b><small>{item.code}</small></td><td>{number(item.price)}</td><td className={styles[classForChange(item.changePct)]}>{percent(item.changePct)}</td><td>{rank === 'turnover' ? ratio(item.turnoverRate) : money(item.amount)}</td></tr>)}</tbody>
           </table>
-          {data.ranks[rank].length === 0 && <Empty compact title="暂无榜单数据" detail="当前数据源未返回该榜单。" />}
+          {data.ranks[rank].length === 0 && <Empty compact title={archived ? '该日期暂无此榜单记录' : '暂无榜单数据'} detail={archived ? '仅展示本地已保存的历史数据。' : '当前数据源未返回该榜单。'} />}
         </div>
       </article>
     </div>
   </Page>
 }
 
-function SectorDrill({ drill, onStock }: { drill: { name: string; stocks: StockQuote[] | null; meta: ProviderMeta | null }; onStock: (stock: SearchResult) => void }) {
+function MarketIndexPanel({ overview, global, historical, archived, refreshFailed, globalFailed }: { overview: DashboardData['overview']; global: GlobalIndicesData | null; historical: boolean; archived: boolean; refreshFailed: boolean; globalFailed: boolean }) {
+  const [expanded, setExpanded] = useState(false)
+  const extraId = useId()
+  const quotes = [...overview.indices, ...(global?.indices ?? [])]
+  const rows = [...DOMESTIC_INDICES, ...GLOBAL_INDICES].map(item => ({
+    name: item.name, price: null, change: null, changePct: null, amount: null,
+    ...quotes.find(quote => quote.code === item.code), code: item.code,
+  }))
+  const cards = rows.map(index => <article className={`${styles['card']} ${styles['indexCard']} ${styles[classForChange(index.changePct)]}`} key={index.code}>
+    <div className={styles['indexName']}>{index.name}</div>
+    <div className={styles['indexPrice']}>{number(index.price)}</div>
+    <div className={styles['indexChange']}><span>{signedNumber(index.change)}</span><span>{percent(index.changePct)}</span></div>
+    <div className={styles['indexAmount']}>成交 {money(index.amount)}</div>
+  </article>)
+  return <section className={`${styles['card']} ${styles['indexPanel']}`} aria-label="指数行情">
+    <PanelHead title="指数行情" meta={<MarketPanelStatus historical={historical} items={[
+      { label: '境内指数', meta: overview.meta, failed: refreshFailed || (!historical && !archived && overview.meta.cacheState === 'stale' && overview.meta.providerId !== 'tencent') },
+      { label: '海外指数', meta: global?.meta, failed: !historical && globalFailed },
+    ]} />} extra={<button className={styles['button']} aria-label={expanded ? '收起其余指数' : '展开其余指数'} aria-expanded={expanded} aria-controls={extraId} onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : `展开其余 ${rows.length - 6} 个`}</button>} />
+    <div className={styles['indexGrid']} role="group" aria-label="主要指数">{cards.slice(0, 6)}</div>
+    {expanded && <div id={extraId} className={`${styles['indexGrid']} ${styles['indexGridMore']}`} role="group" aria-label="更多指数">{cards.slice(6)}</div>}
+  </section>
+}
+
+function SectorDrill({ drill, onStock, historical = false }: { drill: { name: string; stocks: StockQuote[] | null; meta: ProviderMeta | null }; onStock: (stock: SearchResult) => void; historical?: boolean }) {
   if (drill.stocks === null) return <PageSkeleton cards={3} />
+  if (historical && drill.meta === null) return <Empty compact title="该日期未保存此板块成分" detail="历史下钻不会调用实时行情接口。" />
   return <div className={styles['drillBody']}>
-    <div className={styles['dataStrip']}><DataStateBadge meta={drill.meta} /><DataSourceText meta={drill.meta} /></div>
     <table className={styles['dataTable']}>
       <thead><tr><th>名称</th><th>最新价</th><th>涨跌幅</th><th>成交额</th><th>换手率</th><th>市值</th></tr></thead>
       <tbody>{drill.stocks.map(stock => <tr key={stock.secId} onClick={() => onStock(toSearchResult(stock))}><td><b>{stock.name}</b><small>{stock.code}</small></td><td>{number(stock.price)}</td><td className={styles[classForChange(stock.changePct)]}>{percent(stock.changePct)}</td><td>{money(stock.amount)}</td><td>{ratio(stock.turnoverRate)}</td><td>{money(stock.marketCap)}</td></tr>)}</tbody>
@@ -482,6 +645,7 @@ function WatchPage({ client, groups, onGroups, onStock, notify }: { client: Hana
   const [addResults, setAddResults] = useState<SearchResult[]>([])
   const [addTarget, setAddTarget] = useState<SearchResult | null>(null)
   const [moveTarget, setMoveTarget] = useState<{ quote: WatchQuote; sourceGroupId: string } | null>(null)
+  const { cooldown, canRefresh, startCooldown } = useRefreshCooldown(60)
   const activeGroupId = useRef(groupId)
   const quoteGeneration = useRef(0)
   const quoteController = useRef<AbortController | null>(null)
@@ -621,7 +785,11 @@ function WatchPage({ client, groups, onGroups, onStock, notify }: { client: Hana
     setMoveTarget(null)
     void loadQuotes(groupId, 'initial')
     void loadValuations(groupId)
-    const timer = window.setInterval(() => void loadQuotes(groupId), 15_000)
+    // 闭市后停行情轮询；interval 常驻注册、回调内判断。
+    const timer = window.setInterval(() => {
+      if (!isMarketOpen()) return
+      void loadQuotes(groupId)
+    }, 15_000)
     return () => {
       window.clearInterval(timer)
       quoteGeneration.current += 1
@@ -703,8 +871,8 @@ function WatchPage({ client, groups, onGroups, onStock, notify }: { client: Hana
   return <Page>
     <PageHeader
       title="自选与发现"
-      meta={<>{initialLoading ? <span className={`${styles['dataState']} ${styles['dataState_loading']}`}>加载中</span> : <DataStateBadge meta={quoteMeta} refreshFailed={refreshFailed} />}<span>当前分组 · 行情更新于 {shortTime(quoteMeta?.fetchedAt ?? null)} · 估值按日缓存</span></>}
-      action={<button className={styles['button']} disabled={refreshing || groupId === ''} onClick={() => void refreshCurrentGroup()} aria-label="刷新当前自选分组"><span className={`${styles['refreshIcon']} ${refreshing ? styles['refreshIconSpinning'] : ''}`} aria-hidden="true">↻</span>{refreshing ? '刷新中…' : '刷新'}</button>}
+      meta={<span>当前分组 · 估值按日缓存</span>}
+      action={<button className={styles['button']} disabled={refreshing || !canRefresh || groupId === ''} onClick={() => { startCooldown(); void refreshCurrentGroup() }} aria-label="刷新当前自选分组"><span className={`${styles['refreshIcon']} ${refreshing ? styles['refreshIconSpinning'] : ''}`} aria-hidden="true">↻</span>{refreshing ? '刷新中…' : canRefresh ? '刷新' : `刷新 ${cooldown}s`}</button>}
     />
     <div className={styles['watchToolbar']}>
       <div className={styles['groupTabs']}>
@@ -718,6 +886,11 @@ function WatchPage({ client, groups, onGroups, onStock, notify }: { client: Hana
     </div>
 
     <article className={styles['card']}>
+      <PanelHead title="自选行情" meta={<>
+        {initialLoading ? <span className={`${styles['dataState']} ${styles['dataState_loading']}`}>加载中</span> : <DataStateBadge meta={quoteMeta} refreshFailed={refreshFailed} />}
+        <span><b>行情</b><DataSourceText meta={quoteMeta} /></span>
+        <span><b>合理估值</b>{valuationMeta !== null ? <DataSourceText meta={valuationMeta} /> : <small className={styles['dataSource']}>{valuationLoading ? '价值大师网 · 整组加载中…' : valuationFailed ? '价值大师网 · 本次加载失败' : '价值大师网 · 暂无可用数据'}</small>}</span>
+      </>} />
       {initialLoading ? <WatchTableSkeleton rows={skeletonRows} /> : initialLoadFailed ? <Empty title="自选行情暂不可用" detail="已有自选仍保存在本地，请检查网络后重试。" action={<button className={styles['button']} onClick={() => void refreshCurrentGroup()}>重新加载</button>} /> : sorted.length === 0 ? <Empty title="当前分组暂无自选股" detail="使用上方搜索框或 ⌘K 全局搜索添加。" /> : <div className={styles['tableWrap']}><table className={`${styles['dataTable']} ${styles['watchTable']}`}>
         <thead><tr>
           <th>名称</th><th>最新价</th>
@@ -743,10 +916,6 @@ function WatchPage({ client, groups, onGroups, onStock, notify }: { client: Hana
           <td><div className={styles['rowActions']}>{groups.length > 1 && displayedGroupId !== null && <button className={`${styles['button']} ${styles['buttonGhost']}`} onClick={event => { event.stopPropagation(); setMoveTarget({ quote, sourceGroupId: displayedGroupId }) }}>移动</button>}{displayedGroupId !== null && <button className={`${styles['button']} ${styles['buttonGhost']}`} onClick={event => { event.stopPropagation(); void client.call('watch.item.remove', { groupId: displayedGroupId, secId: quote.secId }).then(next => { changed(next); notify('已移出自选') }).catch(error => notify(messageOf(error), 'error')) }}>移除</button>}</div></td>
         </tr>)}</tbody>
       </table></div>}
-      <div className={styles['tableFoot']}>
-        <span><b>行情</b><DataSourceText meta={quoteMeta} /></span>
-        <span><b>合理估值</b>{valuationMeta !== null ? <DataSourceText meta={valuationMeta} /> : <small className={styles['dataSource']}>{valuationLoading ? '价值大师网 · 整组加载中…' : valuationFailed ? '价值大师网 · 本次加载失败' : '价值大师网 · 暂无可用数据'}</small>}</span>
-      </div>
     </article>
 
     <WatchGroupManager client={client} open={managerOpen} groups={groups} onClose={() => setManagerOpen(false)} onChanged={changed} notify={notify} />
@@ -1042,7 +1211,11 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
         inFlight = false
       }
     }
-    const timer = window.setInterval(() => void refreshQuote(), 15_000)
+    // 闭市后停行情轮询；interval 常驻注册、回调内判断。
+    const timer = window.setInterval(() => {
+      if (!isMarketOpen()) return
+      void refreshQuote()
+    }, 15_000)
     return () => { active = false; requestController?.abort(); window.clearInterval(timer) }
   }, [client, detailReady, notify, secId])
   useEffect(() => {
@@ -1084,7 +1257,11 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
     }
     void refreshSurface()
     if (chart !== 'trend') return () => { active = false; controller.abort() }
-    const timer = window.setInterval(() => void refreshSurface(), 15_000)
+    // 闭市后停行情轮询；interval 常驻注册、回调内判断。
+    const timer = window.setInterval(() => {
+      if (!isMarketOpen()) return
+      void refreshSurface()
+    }, 15_000)
     return () => { active = false; controller.abort(); window.clearInterval(timer) }
   }, [chart, client, detailReady, notify, secId])
   useEffect(() => {
@@ -1125,7 +1302,11 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
     // A previously loaded period may have gone stale while another chart was
     // selected, so refresh it immediately when the user switches back.
     void refreshKline()
-    const timer = window.setInterval(() => void refreshKline(), 15_000)
+    // 闭市后停行情轮询；interval 常驻注册、回调内判断。
+    const timer = window.setInterval(() => {
+      if (!isMarketOpen()) return
+      void refreshKline()
+    }, 15_000)
     return () => {
       active = false
       requestController?.abort()
@@ -1191,7 +1372,7 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
     <div className={styles['stockDetailGrid']}>
       <div className={styles['stockMainColumn']}>
         <article className={styles['card']}>
-          <PanelHead title="价格走势" hint={`${chart === 'trend' ? '分时均价' : '前复权'} · ${chartMeta?.sourceName ?? '来源未知'}${chart === 'daily' ? ` · ${dailyHasMore ? '左拖加载更早数据' : '已加载完整历史'}` : chart === 'weekly' || chart === 'monthly' ? ' · 完整历史' : ''}`} extra={<div className={styles['buttonGroup']}>{([['trend', '分时'], ['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([id, label]) => <button key={id} className={chart === id ? styles['buttonSelected'] : styles['button']} onClick={() => setChart(id)}>{label}</button>)}</div>} />
+          <PanelHead title="价格走势" hint={`${chart === 'trend' ? '分时均价' : '前复权'}${chart === 'daily' ? ` · ${dailyHasMore ? '左拖加载更早数据' : '已加载完整历史'}` : chart === 'weekly' || chart === 'monthly' ? ' · 完整历史' : ''}`} meta={<PanelDataMeta meta={chartMeta} liveCapable={chart === 'trend'} />} extra={<div className={styles['buttonGroup']}>{([['trend', '分时'], ['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([id, label]) => <button key={id} className={chart === id ? styles['buttonSelected'] : styles['button']} onClick={() => setChart(id)}>{label}</button>)}</div>} />
           {chart !== 'trend' && <div className={styles['klineMaBar']}>
             <div className={styles['klineMaModes']} role="group" aria-label="均线组合模式">
               <span>均线组合</span>
@@ -1218,7 +1399,7 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
           />}{dailyHistoryLoading && <span className={styles['historyLoading']} role="status" aria-label="正在加载更早行情"><i />正在加载更早行情…</span>}</div>
         </article>
 
-        <article className={styles['card']}><PanelHead title="实时行情快照" /><div className={styles['stockMetricGrid']}>
+        <article className={styles['card']}><PanelHead title="实时行情快照" meta={<PanelDataMeta meta={detail.sources.quote} />} /><div className={styles['stockMetricGrid']}>
           <Metric label="今开" value={number(quote?.open ?? metrics?.open ?? null)} />
           <Metric label="最高" value={number(quote?.high ?? metrics?.high ?? null)} tone="up" />
           <Metric label="最低" value={number(quote?.low ?? metrics?.low ?? null)} tone="down" />
@@ -1234,8 +1415,7 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
           <Metric label="流通市值" value={money(quote?.floatCap ?? metrics?.floatCap ?? null)} />
         </div></article>
 
-        <article className={styles['card']}><PanelHead title="基本面（财报期数据）" hint={metrics?.reportDate ? `报告期 ${metrics.reportDate} · ${metrics.reportName ?? '累计财报'} · 估值随行情更新` : '低频数据 · 与盘中价格时效不同'} />
-          <div className={styles['dataStrip']}><DataStateBadge meta={detail.sources.metrics} liveCapable={false} /><small className={styles['dataSource']}>{detail.sources.metrics?.sourceName ?? '财报来源未提供'}{metrics?.reportDate ? ' · 营收、利润、每股收益和 ROE 为本年累计值' : ''}</small></div>
+        <article className={styles['card']}><PanelHead title="基本面（财报期数据）" hint={metrics?.reportDate ? `报告期 ${metrics.reportDate} · ${metrics.reportName ?? '累计财报'} · 估值随行情更新` : '低频数据 · 与盘中价格时效不同'} meta={<><PanelDataMeta meta={detail.sources.metrics} liveCapable={false} dateLabel="报告期" />{metrics?.reportDate && <small>营收、利润、每股收益和 ROE 为本年累计值</small>}</>} />
           <div className={styles['stockMetricGrid']}>
           {fundamentalMetrics(metrics).map(item => <Metric key={item.label} label={item.label} value={item.value} {...(item.tone === undefined ? {} : { tone: item.tone })} />)}
         </div></article>
@@ -1243,7 +1423,7 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
 
       <div className={styles['stockSideColumn']}>
         <article className={styles['card']}>
-          <PanelHead title="价值判断" extra={!valuationLoading && valuation !== null && <span className={styles['tag']}>{valuationRank(valuation.valuationRank)}</span>} />
+          <PanelHead title="价值判断" meta={!valuationLoading && valuation !== null && <PanelDataMeta meta={valuation.meta} liveCapable={false} />} extra={!valuationLoading && valuation !== null && <span className={styles['tag']}>{valuationRank(valuation.valuationRank)}</span>} />
           {valuationLoading ? <ValuationLoading variant="summary" /> : valuation === null ? <Empty compact title="估值数据暂不可用" detail="估值为日级数据，不影响行情与研判功能。" /> : <>
             <div className={styles['valuationSummary']}>
               <Metric label="大师价值" value={number(valuation.medps)} />
@@ -1251,11 +1431,10 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
               <Metric label="GF 评分" value={valuation.gfScore === null ? '—' : `${number(valuation.gfScore, 0)}/100`} />
             </div>
             <div className={styles['radarChart']}><EChart option={buildRadarOption(valuation.dimensions, palette)} ariaLabel="估值五维雷达图" /></div>
-            <div className={styles['metaLine']}><DataStateBadge meta={valuation.meta} liveCapable={false} /><DataSourceText meta={valuation.meta} /></div>
           </>}
         </article>
         <article className={styles['card']}>
-          <PanelHead title="价值曲线" />
+          <PanelHead title="价值曲线" meta={!valuationLoading && valuation !== null && <PanelDataMeta meta={valuation.meta} liveCapable={false} />} />
           <div className={styles['valuationChart']}>{valuationLoading ? <ValuationLoading variant="chart" /> : valuationOption === null ? <Empty compact title="暂无估值曲线" detail="供应商尚未返回价格与价值序列。" /> : <EChart option={valuationOption} ariaLabel="价格与大师价值曲线" />}</div>
           <p className={styles['chartNote']}>金线为大师价值线，蓝线为股价；红带为高估区（+10% / +30%），绿带为低估区（−10% / −30%）。价值线末端为供应商预测，非历史真实点。</p>
         </article>
@@ -1585,6 +1764,23 @@ function PersonasPage({ masters }: { masters: MasterPersona[] }) {
 }
 
 function SettingsPage({ client, bootstrap, onTheme, onReload, notify }: { client: HanaiClient; bootstrap: BootstrapData; onTheme: (theme: ThemeId) => void; onReload: () => Promise<void>; notify: Notify }) {
+  const [diagnostics, setDiagnostics] = useState<Diagnostics>(bootstrap.diagnostics)
+  const [securitySyncNow, setSecuritySyncNow] = useState(Date.now)
+  const securitySyncCooldown = Math.max(0, Math.ceil(((Date.parse(diagnostics.securitySyncAvailableAt ?? '') || 0) - securitySyncNow) / 1000))
+  useEffect(() => {
+    setDiagnostics(bootstrap.diagnostics)
+    setSecuritySyncNow(Date.now())
+  }, [bootstrap.diagnostics])
+  useEffect(() => {
+    if (securitySyncCooldown <= 0) return
+    const timer = window.setInterval(() => setSecuritySyncNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [securitySyncCooldown > 0])
+  const refreshDiagnostics = useCallback(async () => {
+    setDiagnostics(await client.call('diagnostics.get', {}))
+    setSecuritySyncNow(Date.now())
+  }, [client])
+  useEffect(() => { void refreshDiagnostics().catch(error => notify(messageOf(error), 'error')) }, [refreshDiagnostics, notify])
   const [credential, setCredential] = useState<{ configured: boolean; writable: boolean; source?: string } | null>(null)
   const [key, setKey] = useState('')
   const [models, setModels] = useState<ModelProviderGroup[]>([])
@@ -1594,6 +1790,21 @@ function SettingsPage({ client, bootstrap, onTheme, onReload, notify }: { client
   const [modelError, setModelError] = useState<string | null>(null)
   const [checking, setChecking] = useState(true)
   const [busy, setBusy] = useState(false)
+  const syncSecurities = async () => {
+    if (busy || securitySyncCooldown > 0) return
+    setBusy(true)
+    setSecuritySyncNow(Date.now())
+    setDiagnostics(previous => ({ ...previous, securitySyncAvailableAt: new Date(Date.now() + 60_000).toISOString() }))
+    try {
+      const result = await client.call('security.sync', { force: true })
+      notify(`已同步 ${result.count.toLocaleString()} 条证券`)
+      await onReload()
+    } catch (error) { notify(messageOf(error), 'error') }
+    finally {
+      setBusy(false)
+      await refreshDiagnostics().catch(error => notify(messageOf(error), 'error'))
+    }
+  }
   const load = useCallback(async () => {
     setChecking(true)
     const [credentialResult, modelResult, defaultModelResult] = await Promise.allSettled([
@@ -1658,12 +1869,13 @@ function SettingsPage({ client, bootstrap, onTheme, onReload, notify }: { client
         {client.isLoopback ? <><label className={styles['field']}><span>写入新的 API Key</span><input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="sk-••••••••••••" disabled={credential?.writable === false} /></label><div className={styles['settingsActions']}><button className={styles['buttonPrimary']} disabled={busy || key.trim() === '' || credential?.writable === false} onClick={() => { setBusy(true); void client.setDeepSeekKey(key).then(async () => { setKey(''); notify('API Key 已安全保存'); await load() }).catch(error => notify(messageOf(error), 'error')).finally(() => setBusy(false)) }}>安全保存</button><button className={styles['button']} disabled={!credential?.configured || credential.writable === false} onClick={() => void client.unsetDeepSeekKey().then(async () => { notify('已移除托管凭据'); await load() }).catch(error => notify(messageOf(error), 'error'))}>移除</button></div></> : <p className={styles['hintBox']}>为保护主机凭据，请在运行 DSH 的本机地址设置 API Key。</p>}
       </article>
 
-      <article className={`${styles['card']} ${styles['settingsCard']} ${styles['settingsData']}`}><PanelHead title="数据源" hint="本地缓存与最近一次可用状态" />
-        <div className={styles['sourceList']}><SourceRow title="行情 · 东方财富" detail={`近实时快照 · 最近成功 ${dateTime(bootstrap.diagnostics.latestMarketSuccess)}`} available={bootstrap.diagnostics.latestMarketSuccess !== null} />
-          <SourceRow title="估值 · 价值大师网" detail={`日级缓存 · 最近成功 ${dateTime(bootstrap.diagnostics.latestValuationSuccess)} · 仅限个人研究使用`} available={bootstrap.diagnostics.latestValuationSuccess !== null} /></div>
-        <div className={styles['sourceSummary']}><span>证券主数据</span><b>{bootstrap.diagnostics.securityCount.toLocaleString()} 只</b></div>
-        <div className={styles['settingsActions']}><button className={styles['button']} disabled={busy} onClick={() => { setBusy(true); void client.call('security.sync', { force: true }).then(async result => { notify(`已同步 ${result.count.toLocaleString()} 条证券`); await onReload() }).catch(error => notify(messageOf(error), 'error')).finally(() => setBusy(false)) }}>{busy ? '同步中…' : '立即同步主数据'}</button></div>
+      <article className={`${styles['card']} ${styles['settingsCard']} ${styles['settingsData']}`}><PanelHead title="数据源" hint="自动切换 · 实际来源与最近调用记录" />
+        <DataSources diagnostics={diagnostics} />
+        <p className={styles['settingsNote']}>证券主数据是用于搜索和识别的代码、名称、交易所及拼音名录，不包含历史日线。</p>
+        <div className={styles['settingsActions']}><button className={styles['button']} disabled={busy} onClick={() => void refreshDiagnostics().catch(error => notify(messageOf(error), 'error'))}>更新诊断</button><button className={styles['button']} disabled={busy || securitySyncCooldown > 0} onClick={() => void syncSecurities()}>{busy ? '同步中…' : securitySyncCooldown > 0 ? `主数据同步冷却 ${securitySyncCooldown}s` : '同步证券名录'}</button></div>
       </article>
+
+      <StockDataPanel client={client} />
 
       <article className={`${styles['card']} ${styles['settingsCard']} ${styles['settingsStorage']}`}><PanelHead title="本地存储" hint="数据与缓存均隔离在 Hanai Worth 专用目录" />
         <div className={styles['storagePaths']}><KeyValue label="数据目录" value={bootstrap.diagnostics.dataRoot} mono /><KeyValue label="SQLite" value={bootstrap.diagnostics.databasePath} mono /></div>
@@ -1718,21 +1930,17 @@ function GlobalSearch({ client, groups, onGroups, onClose, onSelect, notify }: {
   }}><header><span>⌕</span><input ref={input} value={query} onChange={event => setQuery(event.target.value)} placeholder="输入代码、名称、拼音全拼或首字母…" aria-activedescendant={results[activeIndex] === undefined ? undefined : `hanai-search-${results[activeIndex].secId}`} /><kbd>ESC</kbd></header><div className={styles['searchBody']}>{query.trim() === '' ? <div className={styles['searchHint']}>支持：600519 · 贵州茅台 · guizhoumaotai · gzmt</div> : error !== null ? <div className={styles['searchHint']}>{error}</div> : results.length === 0 ? <div className={styles['searchHint']}>未找到匹配的证券（本地主数据）</div> : results.map((result, index) => <div id={`hanai-search-${result.secId}`} key={result.secId} className={index === activeIndex ? styles['searchActive'] : ''} onMouseEnter={() => setActiveIndex(index)}><button ref={node => { resultRefs.current[index] = node }} onClick={() => onSelect(result)}><span>{result.code}</span><b>{highlight(result.name, query)}</b><small>{result.exchange}</small><span>{number(result.price)}</span><em className={styles[classForChange(result.changePct)]}>{percent(result.changePct)}</em></button><button className={styles['watchAdd']} onClick={() => setWatchTarget(result)}>＋ 加入自选</button></div>)}</div></div>{watchTarget !== null && <WatchGroupDialog client={client} open groups={groups} stock={watchTarget} mode="add" onClose={() => setWatchTarget(null)} onGroups={(next) => { onGroups(next); setWatchTarget(null); onClose() }} notify={notify} />}</div>
 }
 
-function Page({ children }: { children: ReactNode }) {
-  return <div className={styles['page']}>{children}</div>
+function Page({ children, snapshotId }: { children: ReactNode; snapshotId?: string | undefined }) {
+  return <div className={styles['page']} data-market-snapshot={snapshotId}>{children}</div>
 }
 
-function PageHeader({ title, description, meta, action }: { title: ReactNode; description?: string; meta?: ReactNode; action?: ReactNode }) {
-  return <header className={styles['pageHeader']}><div><h1>{title}</h1>{description !== undefined && <p>{description}</p>}</div>{meta !== undefined && <div className={styles['pageMeta']}>{meta}</div>}{action !== undefined && <div className={styles['pageActions']}>{action}</div>}</header>
-}
-
-function PanelHead({ title, hint, extra }: { title: string; hint?: string; extra?: ReactNode }) {
-  return <header className={styles['panelHead']}><div><h2>{title}</h2>{hint !== undefined && <span>{hint}</span>}</div>{extra}</header>
+function PageHeader({ title, description, meta, action, className = '' }: { title: ReactNode; description?: string; meta?: ReactNode; action?: ReactNode; className?: string }) {
+  return <header className={`${styles['pageHeader']} ${className}`}><div><h1>{title}</h1>{description !== undefined && <p>{description}</p>}</div>{meta !== undefined && <div className={styles['pageMeta']}>{meta}</div>}{action !== undefined && <div className={styles['pageActions']}>{action}</div>}</header>
 }
 
 function ThemeToggle({ theme, onToggle }: { theme: ThemeId; onToggle: () => void }) {
   const target = theme === 'dark' ? '亮色' : '黑夜'
-  return <button className={styles['themeToggle']} title={`切换为${target}模式`} aria-label={`切换为${target}模式`} onClick={onToggle}>{theme === 'dark' ? '☀' : '☾'}</button>
+  return <button className={styles['toolbarButton']} title={`切换为${target}模式`} aria-label={`切换为${target}模式`} onClick={onToggle}>{theme === 'dark' ? '☀' : '☾'}</button>
 }
 
 function FullscreenToggle() {
@@ -1765,7 +1973,7 @@ function FullscreenToggle() {
   }
 
   return (
-    <button className={styles['fullscreenToggle']} title={label} aria-label={label} onClick={() => void toggle()}>
+    <button className={styles['toolbarButton']} title={label} aria-label={label} onClick={() => void toggle()}>
       {fullscreen ? <ExitFullscreenIcon /> : <EnterFullscreenIcon />}
     </button>
   )
@@ -1777,17 +1985,6 @@ function EnterFullscreenIcon() {
 
 function ExitFullscreenIcon() {
   return <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" /></svg>
-}
-
-function DataStateBadge({ meta, marketStatus, refreshFailed = false, liveCapable = true }: { meta: ProviderMeta | null | undefined; marketStatus?: DashboardData['overview']['marketStatus']; refreshFailed?: boolean; liveCapable?: boolean }) {
-  const state = describeDataStatus(meta, { ...(marketStatus === undefined ? {} : { marketStatus }), ...(refreshFailed ? { refreshFailed: true } : {}), ...(!liveCapable ? { liveCapable: false } : {}) })
-  return <span className={`${styles['dataState']} ${styles[`dataState_${state.kind}`]}`} data-data-status={state.kind} title={state.detail}>{state.label}</span>
-}
-
-function DataSourceText({ meta }: { meta: ProviderMeta | null | undefined }) {
-  if (meta === null || meta === undefined) return <small className={styles['dataSource']}>来源元数据未提供</small>
-  const timestamp = meta.sourceTimestamp === null ? `获取 ${dateTime(meta.fetchedAt)}` : `数据 ${dateTime(meta.sourceTimestamp)}`
-  return <small className={styles['dataSource']}>{meta.sourceName} · {timestamp}</small>
 }
 
 function Metric({ label, value, tone }: { label: string; value: string; tone?: 'up' | 'down' }) {
@@ -1810,10 +2007,6 @@ function ValuationLoading({ variant }: { variant: 'summary' | 'chart' }) {
 
 function KeyValue({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return <div className={styles['keyValue']}><span>{label}</span><b className={mono ? styles['mono'] : undefined}>{value}</b></div>
-}
-
-function SourceRow({ title, detail, available }: { title: string; detail: string; available: boolean }) {
-  return <div className={styles['sourceRow']}><span className={`${styles['statusDot']} ${available ? styles['statusOk'] : styles['statusUnknown']}`} /><div><b>{title}</b><small>{detail}</small></div></div>
 }
 
 function SettingsMetric({ label, value }: { label: string; value: string }) {
@@ -1982,6 +2175,13 @@ function optionalToneMetric(label: string, value: number | null | undefined): { 
 
 function routeTitle(route: AppRoute): string {
   switch (route.page) {
+    case 'emotion': return '情绪周期'
+    case 'market-scan': return '市场扫描'
+    case 'screener':
+    case 'screener-detail': return 'AI选股'
+    case 'research':
+    case 'research-detail': return 'AI研究助手'
+    case 'macro': return '宏观数据'
     case 'dashboard': return '今日市场'
     case 'watch': return '自选与发现'
     case 'judgements':
@@ -2001,8 +2201,17 @@ function routeFromHash(hash: string): AppRoute {
   if (stock?.[1]) return { page: 'stock', secId: decodeURIComponent(stock[1]) }
   const judgement = /^\/judgements\/([^/]+)$/.exec(path)
   if (judgement?.[1]) return { page: 'judgement-detail', judgementId: decodeURIComponent(judgement[1]) }
+  const screener = /^\/screener\/([^/]+)$/.exec(path)
+  if (screener?.[1]) return { page: 'screener-detail', chatId: decodeURIComponent(screener[1]) }
+  if (path === '/emotion') return { page: 'emotion' }
+  if (path === '/market-scan') return { page: 'market-scan' }
+  if (path === '/screener') return { page: 'screener' }
+  const research = /^\/research\/([^/]+)$/.exec(path)
+  if (research?.[1]) return { page: 'research-detail', chatId: decodeURIComponent(research[1]) }
+  if (path === '/research') return { page: 'research' }
   const expertChat = /^\/expert-chats\/([^/]+)$/.exec(path)
   if (expertChat?.[1]) return { page: 'expert-chat-detail', chatId: decodeURIComponent(expertChat[1]) }
+  if (path === '/dashboard/macro') return { page: 'macro' }
   if (path === '/watch') return { page: 'watch' }
   if (path === '/judgements') return { page: 'judgements' }
   if (path === '/expert-chats') return { page: 'expert-chats' }
@@ -2060,12 +2269,6 @@ function changeTone(value: number | null | undefined): 'up' | 'down' | undefined
 
 function dateOnly(value: string | null): string {
   return value === null ? '—' : value.slice(0, 10)
-}
-
-function shortTime(value: string | null): string {
-  if (value === null) return '—'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 }
 
 function formatBytes(value: number): string {

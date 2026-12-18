@@ -3,13 +3,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { type MarketHistorySnapshot, type MarketPanelSnapshot } from '../../contracts/src/market-history.ts'
 import type {
   BootstrapData,
   DashboardData,
   ExpertChat,
   Judgement,
   JudgementDetail,
+  MarketBreadthData,
   MasterPersona,
   ProviderMeta,
   StockDetail,
@@ -18,6 +20,9 @@ import type {
   WatchValuation,
 } from '../../contracts/src/index.ts'
 import { HanaiWorkbench } from '../src/app.tsx'
+import { snapshotDashboard } from '../src/market-history.tsx'
+import type { MarketSnapshot } from '../../contracts/src/market-snapshot.ts'
+import { DOMESTIC_INDICES, GLOBAL_INDICES } from '../../contracts/src/market-indices.ts'
 import type { HanaiClient } from '../src/api.ts'
 
 vi.mock('../src/echarts.tsx', () => ({
@@ -167,6 +172,12 @@ const bootstrap: BootstrapData = {
     expertChatCount: 1,
     latestMarketSuccess: fresh.fetchedAt,
     latestValuationSuccess: fresh.fetchedAt,
+    marketSources: [fresh],
+    valuationSources: [fresh],
+    securitySource: null,
+    latestSecuritySuccess: null,
+    securitySyncAvailableAt: null,
+    sourceAttempts: [],
     storage: { totalBytes: 4096, cacheBytes: 2048, marketCacheBytes: 1024, valuationCacheBytes: 1024, judgementsBytes: 512, expertChatsBytes: 256 },
     version: '0.1.0',
   },
@@ -264,24 +275,66 @@ describe('HanaiWorkbench old-client parity', () => {
     expect(css).not.toMatch(/ocean|jade|marketing/i)
   })
 
-  it('keeps the original navigation and adds expert chat with hash history under the Hanai Worth brand', async () => {
+  it('opens all menu groups initially and preserves independent folding when navigating', async () => {
     const { container } = renderAt('/dashboard')
     await screen.findByRole('heading', { name: '今日市场' })
 
     expect(screen.getByLabelText('Hanai Worth · 值见').textContent).toContain('WORTH · 值见')
     expect(document.title).toBe('今日市场 — Hanai Worth · 值见')
     const nav = screen.getByRole('navigation', { name: '主导航' })
-    expect(within(nav).getAllByRole('button').map(button => button.querySelector('span:last-child')?.textContent)).toEqual([
-      '今日市场', '自选与发现', '大师研判', '专家对谈', '专家中心', '设置与诊断',
-    ])
+    const menu = within(nav)
+    const market = menu.getByRole('button', { name: '市场观察', expanded: true })
+    menu.getByRole('button', { name: '选股工具', expanded: true })
+    const research = menu.getByRole('button', { name: '研究与专家', expanded: true })
+    expect(menu.getByRole('button', { name: '今日市场', current: 'page' })).toBeTruthy()
+    fireEvent.click(menu.getByRole('button', { name: '情绪周期' }))
+    await screen.findByRole('heading', { name: '情绪周期' })
+    expect(menu.getByRole('button', { name: '情绪周期', current: 'page' })).toBeTruthy()
+    expect(window.location.hash).toBe('#/native-session')
+    fireEvent.click(menu.getByRole('button', { name: '今日市场' }))
+    await screen.findByRole('heading', { name: '今日市场' })
+    expect(menu.getByRole('button', { name: '自选与发现' })).toBeTruthy()
+    expect(menu.getByRole('button', { name: '专家对谈' })).toBeTruthy()
     expect(container.querySelector('[data-theme="dark"]')).not.toBeNull()
     expect(screen.queryByText('市场全景')).toBeNull()
     expect(screen.queryByText('大师图鉴')).toBeNull()
 
-    fireEvent.click(within(nav).getByRole('button', { name: /自选与发现/ }))
+    fireEvent.click(market)
+    expect(menu.queryByRole('button', { name: '今日市场' })).toBeNull()
+    expect(menu.getByRole('button', { name: '专家对谈' })).toBeTruthy()
+    fireEvent.click(research)
+    expect(menu.queryByRole('button', { name: '专家对谈' })).toBeNull()
+    expect(screen.getByRole('heading', { name: '今日市场' })).toBeTruthy()
+    expect(menu.getByRole('button', { name: '市场扫描' })).toBeTruthy()
+    expect(menu.getByRole('button', { name: 'AI选股' })).toBeTruthy()
+    fireEvent.click(menu.getByRole('button', { name: '自选与发现' }))
     await screen.findByRole('heading', { name: '自选与发现' })
-    expect(window.location.hash).toBe('#/watch')
+    expect(menu.getByRole('button', { name: '自选与发现', current: 'page' })).toBeTruthy()
+    expect(menu.getByRole('button', { name: '市场观察', expanded: false })).toBe(market)
+    expect(menu.getByRole('button', { name: '研究与专家', expanded: false })).toBe(research)
+    fireEvent.click(market)
+    expect(menu.getByRole('button', { name: '今日市场' })).toBeTruthy()
+    expect(menu.getByRole('button', { name: '自选与发现', current: 'page' })).toBeTruthy()
+    expect(menu.queryByRole('button', { name: '专家对谈' })).toBeNull()
+    expect(window.location.hash).toBe('#/native-session')
     expect(document.title).toBe('自选与发现 — Hanai Worth · 值见')
+  })
+
+  it('opens macro data beneath today market and supports direct hash navigation', async () => {
+    const client = makeClient({ 'market.macro.etf': () => null, 'market.macro.index': () => null })
+    renderAt('/dashboard', client)
+    await screen.findByRole('heading', { name: '今日市场' })
+    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: /宏观数据/ }))
+    await screen.findByRole('heading', { name: '宏观数据' })
+    expect(window.location.hash).toBe('#/native-session')
+    expect(document.title).toBe('宏观数据 — Hanai Worth · 值见')
+    expect(screen.getByText(/占比不可用/)).toBeTruthy()
+    cleanup()
+    renderAt('/dashboard/macro', client)
+    await screen.findByRole('heading', { name: '宏观数据' })
+    const nav = within(screen.getByRole('navigation', { name: '主导航' }))
+    expect(nav.getByRole('button', { name: '市场观察', expanded: true })).toBeTruthy()
+    expect(nav.getByRole('button', { name: '宏观数据', current: 'page' })).toBeTruthy()
   })
 
   it('keeps the sidebar footer empty regardless of provider health timestamps', async () => {
@@ -431,6 +484,33 @@ describe('HanaiWorkbench old-client parity', () => {
     }
   })
 
+  it.each([
+    ['legu-breadth', '乐咕统计口径 · AKShare 同源'],
+    ['eastmoney-breadth', '东方财富统计口径 · 沪深北非 ST'],
+  ])('hides successful provenance for %s in the breadth header', async (providerId, hint) => {
+    renderAt('/dashboard', makeClient({ 'market.breadth': () => ({ ...dashboard.overview.breadth,
+      qdate: '2026-10-27', meta: { ...fresh, providerId },
+    }) }))
+    const heading = await screen.findByRole('heading', { name: '市场宽度' })
+    await act(async () => {})
+    const header = heading.closest('header')!
+    expect(within(header).queryByText(hint)).toBeNull()
+    expect(header.textContent).not.toMatch(/最新数据|实时|获取于|数据时间|来源/)
+  })
+
+  it('hides cache provenance during the active session without changing breadth values', async () => {
+    const fetchedAt = '2026-10-27T06:13:58.176Z'
+    renderAt('/dashboard', makeClient({ 'market.breadth': () => ({ ...dashboard.overview.breadth,
+      qdate: '2026-10-27', meta: { ...fresh, providerId: 'legu-breadth',
+        sourceTimestamp: '2026-10-27', fetchedAt, cacheState: 'cached' },
+    }) }))
+    const card = (await screen.findByRole('heading', { name: '市场宽度' })).closest('article')!
+    await act(async () => {})
+    expect(within(card).getByLabelText('涨停、上涨、平盘、下跌、跌停分布')).toBeTruthy()
+    expect(card.querySelector('header')?.textContent).not.toMatch(/缓存复用|获取于|交易日|数据时间/)
+    expect(within(card).queryByText(/数据.*08:00/)).toBeNull()
+  })
+
   it('keeps the dashboard order and renders an ECharts treemap with in-place sector drill-down', async () => {
     renderAt('/dashboard')
     await screen.findByRole('heading', { name: '今日市场' })
@@ -446,43 +526,10 @@ describe('HanaiWorkbench old-client parity', () => {
     expect(screen.queryByRole('dialog', { name: /电子/ })).toBeNull()
   })
 
-  it('keeps only the latest sector drill response when an aborted request resolves late', async () => {
-    const first = deferred<{ stocks: WatchQuote[]; meta: ProviderMeta }>()
-    const second = deferred<{ stocks: WatchQuote[]; meta: ProviderMeta }>()
-    const signals: AbortSignal[] = []
-    let requestIndex = 0
-    const client = makeClient({
-      'sector.stocks': (_request, signal) => {
-        if (signal !== undefined) signals.push(signal)
-        return requestIndex++ === 0 ? first.promise : second.promise
-      },
-    })
-    renderAt('/dashboard', client)
-    await screen.findByRole('heading', { name: '今日市场' })
-
-    fireEvent.click(screen.getByRole('img', { name: '板块成交额热力图' }))
-    fireEvent.click(await screen.findByRole('button', { name: '← 返回板块' }))
-    expect(signals[0]?.aborted).toBe(true)
-    fireEvent.click(screen.getByRole('img', { name: '板块成交额热力图' }))
-
-    await act(async () => {
-      second.resolve({ stocks: [{ ...watchQuote, name: '最新批次' }], meta: fresh })
-      await second.promise
-    })
-    expect(await screen.findByText('最新批次')).not.toBeNull()
-
-    await act(async () => {
-      first.resolve({ stocks: [{ ...watchQuote, name: '迟到批次' }], meta: fresh })
-      await first.promise
-    })
-    expect(screen.queryByText('迟到批次')).toBeNull()
-    expect(screen.getByText('最新批次')).not.toBeNull()
-  })
-
   it('restores watch columns, default added-date sort, three-state sorting, and group manager', async () => {
     renderAt('/watch')
     await screen.findByRole('heading', { name: '自选与发现' })
-    const table = screen.getByRole('table')
+    const table = await screen.findByRole('table')
     expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent?.trim())).toEqual([
       '名称', '最新价', '涨跌幅', '成交额', '换手率', '总市值', 'PE(动)', 'PB', '合理估值', '距现价', '加入日期 ↓', '加入以来', '',
     ])
@@ -643,7 +690,7 @@ describe('HanaiWorkbench old-client parity', () => {
     renderAt('/stock/1.600519')
     await screen.findByRole('heading', { name: '贵州茅台' })
 
-    expect(window.location.hash).toBe('#/stock/1.600519')
+    expect(window.location.hash).toBe('#/native-session')
     expect(screen.getByRole('button', { name: '日K' })).not.toBeNull()
     expect(screen.queryByRole('button', { name: /^(3年|5年|10年|全部)$/ })).toBeNull()
     expect(screen.getByRole('img', { name: '日K线图' })).not.toBeNull()
@@ -714,7 +761,7 @@ describe('HanaiWorkbench old-client parity', () => {
     fireEvent.change(selector, { target: { value: bank.secId } })
 
     await screen.findByRole('heading', { name: bank.name })
-    expect(window.location.hash).toBe('#/stock/0.000001')
+    expect(window.location.hash).toBe('#/native-session')
     expect((screen.getByRole('combobox', { name: '从自选切换股票' }) as HTMLSelectElement).value).toBe(bank.secId)
     expect((await screen.findByRole('img', { name: '周K线图' })).getAttribute('data-latest-kline-close')).toBe('10')
     expect(screen.getByRole('button', { name: '中线 MA20 / MA60' }).getAttribute('aria-pressed')).toBe('true')
@@ -729,12 +776,12 @@ describe('HanaiWorkbench old-client parity', () => {
     expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-latest-kline-close')).toBe('10')
     expect((client.call as ReturnType<typeof vi.fn>).mock.calls.filter(([endpoint]) => endpoint === 'watch.securities')).toHaveLength(1)
 
-    act(() => {
-      window.history.replaceState(null, '', '#/stock/1.600519')
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    })
+    fireEvent.change(screen.getByRole('combobox', { name: '从自选切换股票' }), { target: { value: '1.600519' } })
     await screen.findByRole('heading', { name: '贵州茅台' })
     expect((screen.getByRole('combobox', { name: '从自选切换股票' }) as HTMLSelectElement).value).toBe('1.600519')
+    fireEvent.click(screen.getByRole('button', { name: '返回上一页' }))
+    await screen.findByRole('heading', { name: '自选与发现' })
+    expect(screen.queryByRole('button', { name: '返回上一页' })).toBeNull()
   })
 
   it('keeps stocks selectable by code when local watch names cannot load', async () => {
@@ -865,6 +912,8 @@ describe('HanaiWorkbench old-client parity', () => {
 
   it('refreshes the active daily, weekly, and monthly K line every 15 seconds', async () => {
     vi.useFakeTimers()
+    // 行情轮询仅开市时段执行，固定到 2026-10-23 周五 北京 10:00。
+    vi.setSystemTime(new Date('2026-10-23T02:00:00Z'))
     const calls = { daily: 0, weekly: 0, monthly: 0 }
     const client = makeClient({
       'security.kline': request => {
@@ -954,7 +1003,7 @@ describe('HanaiWorkbench old-client parity', () => {
       openingMessage: '“永远缺存储”要验证哪些信号？',
     }))
     expect(await screen.findByLabelText('与孙宇晨开放对谈')).not.toBeNull()
-    expect(window.location.hash).toBe('#/expert-chats/chat-created')
+    expect(window.location.hash).toBe('#/native-session')
     cleanup()
 
     renderAt('/judgements')
@@ -1041,6 +1090,64 @@ describe('HanaiWorkbench old-client parity', () => {
     expect(descriptionRule).not.toMatch(/line-clamp|max-height|text-overflow|overflow:\s*hidden/)
   })
 
+  it.each(['success', 'failure'] as const)('keeps the manual security cooldown after %s and page reload, then restores the button', async outcome => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-26T10:00:00+08:00'))
+    let deadline: string | null = null
+    const currentDiagnostics = () => ({ ...bootstrap.diagnostics, securitySyncAvailableAt: deadline })
+    const client = makeClient({
+      bootstrap: () => ({ ...bootstrap, diagnostics: currentDiagnostics() }),
+      'diagnostics.get': currentDiagnostics,
+      'security.sync': () => {
+        deadline = new Date(Date.now() + 60_000).toISOString()
+        if (outcome === 'failure') throw new Error('主数据暂不可用')
+        return { count: 5576, updatedAt: new Date().toISOString() }
+      },
+    })
+    try {
+      await act(async () => { renderAt('/settings', client) })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '同步证券名录' })) })
+      const cooling = screen.getByRole('button', { name: '主数据同步冷却 60s' })
+      expect(cooling.hasAttribute('disabled')).toBe(true)
+      fireEvent.click(cooling)
+      expect(callsOf(client, 'security.sync')).toHaveLength(1)
+      cleanup()
+      await act(async () => { renderAt('/settings', client) })
+      expect(screen.getByRole('button', { name: '主数据同步冷却 60s' }).hasAttribute('disabled')).toBe(true)
+      await act(async () => { await vi.advanceTimersByTimeAsync(59_999) })
+      expect(screen.getByRole('button', { name: '主数据同步冷却 1s' }).hasAttribute('disabled')).toBe(true)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(screen.getByRole('button', { name: '同步证券名录' }).hasAttribute('disabled')).toBe(false)
+      expect(callsOf(client, 'security.sync')).toHaveLength(1)
+      expect(callsOf(client, 'dashboard.get')).toHaveLength(0)
+    } finally { cleanup(); vi.useRealTimers() }
+  })
+
+  it('loads actual multi-source diagnostics and refreshes history without requesting market data', async () => {
+    const diagnostics = { ...bootstrap.diagnostics,
+      marketSources: [fresh, { ...fresh, providerId: 'tencent-fallback', sourceName: '腾讯行情（备源）', cacheState: 'stale' as const }],
+      valuationSources: [valuationFresh], securitySource: '新浪', securityCount: 5576,
+      latestSecuritySuccess: fresh.fetchedAt,
+      sourceAttempts: [{ source: 'eastmoney-push2', sourceName: '东方财富', scope: 'security' as const,
+        lastAttemptAt: fresh.fetchedAt, lastSuccessAt: null, lastError: '连接被关闭', failures: 0, openUntil: null }],
+    }
+    const client = makeClient({ 'diagnostics.get': () => diagnostics })
+    renderAt('/settings', client)
+    await screen.findByText('行情快照 · 多源')
+    expect(screen.getByText('证券主数据 · 新浪')).not.toBeNull()
+    expect(screen.getByText(/5,576 只/)).not.toBeNull()
+    expect(screen.getByText(/腾讯行情（备源） · 旧快照/)).not.toBeNull()
+    expect(screen.queryByText('行情 · 东方财富')).toBeNull()
+    const sources = screen.getByText('行情快照 · 多源').closest('article')!
+    expect(sources.querySelector('[class*="statusOk"]')).toBeNull()
+    fireEvent.click(screen.getByText('来源详情'))
+    expect(screen.getByText(/失败原因：连接被关闭/)).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '更新诊断' }))
+    await waitFor(() => expect(callsOf(client, 'diagnostics.get')).toHaveLength(2))
+    expect(callsOf(client, 'dashboard.get')).toHaveLength(0)
+    expect(callsOf(client, 'security.sync')).toHaveLength(0)
+  })
+
   it('keeps every settings and diagnostic control in the compact hierarchy', async () => {
     const { client } = renderAt('/settings')
     await screen.findByRole('heading', { name: '设置与诊断' })
@@ -1053,7 +1160,7 @@ describe('HanaiWorkbench old-client parity', () => {
     const keyInput = screen.getByLabelText('写入新的 API Key')
     expect(keyInput.getAttribute('type')).toBe('password')
     expect(keyInput.getAttribute('autocomplete')).toBe('off')
-    for (const action of ['重新检测连接', '安全保存', '移除', '立即同步主数据', '打开数据目录', '清理行情缓存', '清理估值缓存', '亮色模式', '黑夜模式']) {
+    for (const action of ['重新检测连接', '安全保存', '移除', '同步证券名录', '打开数据目录', '清理行情缓存', '清理估值缓存', '亮色模式', '黑夜模式']) {
       expect(screen.getByRole('button', { name: new RegExp(`^${action}`) })).not.toBeNull()
     }
     expect(screen.getByText('清理缓存不会删除自选、专家、对谈或研判报告。')).not.toBeNull()
@@ -1122,13 +1229,11 @@ describe('HanaiWorkbench old-client parity', () => {
         return requestId === nextJudgement.id ? nextRequest.promise : oldRequest.promise
       },
     })
-    renderAt('/judgements/judgement-ready', client)
+    const view = renderAt('/judgements/judgement-ready', client)
     await waitFor(() => expect(signals.has(readyJudgement.id)).toBe(true))
 
-    await act(async () => {
-      window.history.pushState(null, '', `#/judgements/${nextJudgement.id}`)
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    })
+    view.unmount()
+    renderAt(`/judgements/${nextJudgement.id}`, client)
     await waitFor(() => expect(signals.has(nextJudgement.id)).toBe(true))
     expect(signals.get(readyJudgement.id)?.aborted).toBe(true)
 
@@ -1156,24 +1261,258 @@ describe('HanaiWorkbench old-client parity', () => {
     const dialog = await screen.findByRole('dialog', { name: '新建大师研判' })
     expect(within(dialog).getByText('贵州茅台')).not.toBeNull()
     expect(within(dialog).getByRole('button', { name: /沃伦 · 巴菲特/, pressed: true })).not.toBeNull()
-    expect(window.location.hash).toBe('#/judgements')
+    expect(window.location.hash).toBe('#/native-session')
+  })
+
+})
+
+function historyFixture(date = '2026-10-26'): MarketHistorySnapshot {
+  const meta = { ...fresh, sourceTimestamp: `${date}T15:00:00+08:00`, fetchedAt: `${date}T15:06:00+08:00` }
+  const records: Record<string, MarketPanelSnapshot> = {}
+  const add = (key: string, data: unknown) => { records[key] = { key, data, meta, version: 1, capturedAt: meta.fetchedAt } }
+  add('overview', { ...dashboard.overview, indices: DOMESTIC_INDICES.map((item, i) => ({ ...dashboard.overview.indices[0]!, code: item.code, name: i === 0 ? `历史指数 ${date}` : `历史${item.name} ${date}`, price: 3333 })), meta })
+  add('global.indices', { indices: GLOBAL_INDICES.map(item => ({ ...dashboard.overview.indices[0]!, code: item.code, name: item.name, marketDate: date, meta })), meta })
+  add('intraday', { date, points: [{ time: '15:00', price: 3333, avgPrice: null, volume: 10 }], prevClose: 3340, meta })
+  add('signals', { date, method: 'ths-sector-events-v2', signals: [], meta })
+  add('ladder', { date, stocks: [], promotion: null, broken: null, issues: [], meta })
+  add('breadth', { up: 111, down: 222, flat: 3, limitUp: 4, limitDown: 5, qdate: date, meta })
+  add('industry', { ...dashboard.industry, meta })
+  add('concept', { ...dashboard.concept, sectors: dashboard.industry.sectors, meta })
+  for (const key of ['gainers', 'losers', 'amount', 'turnover']) add(`rank.${key}`, { entries: [{ ...watchQuote, name: `历史${key}` }], meta })
+  add('sector:BK0475', { stocks: [{ ...watchQuote, name: '历史板块成分' }], meta })
+  return { date, capturedAt: meta.fetchedAt, records, panels: Object.keys(records) }
+}
+
+describe('published whole-page market snapshots', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-27T10:00:00+08:00')) })
+  afterEach(() => { vi.useRealTimers() })
+  it('loads missing sector members after close and reuses them on reopening', async () => {
+    vi.setSystemTime(new Date('2026-10-27T18:00:00+08:00'))
+    const client = makeClient()
+    renderAt('/dashboard', client)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('img', { name: '板块成交额热力图' }))
+    await act(async () => {})
+    const panel = screen.getByRole('heading', { name: '板块热力 · 电子' }).closest('article')!
+    expect(within(panel).getByText(watchQuote.name)).toBeTruthy()
+    expect(screen.queryByText('该日期未保存此板块成分')).toBeNull()
+    expect(callsOf(client, 'market.snapshot').filter(([, request]) => (request as { sector?: string }).sector === 'BK0475')).toHaveLength(1)
+    const before = callsOf(client, 'market.snapshot').length
+    fireEvent.click(screen.getByRole('button', { name: '← 返回板块' }))
+    fireEvent.click(screen.getByRole('img', { name: '板块成交额热力图' }))
+    expect(within(panel).getByText(watchQuote.name)).toBeTruthy()
+    expect(callsOf(client, 'market.snapshot')).toHaveLength(before)
+  })
+  it('keeps missing historical sector members read-only after close', async () => {
+    vi.setSystemTime(new Date('2026-10-27T18:00:00+08:00'))
+    const saved = historyFixture()
+    delete saved.records['sector:BK0475']
+    saved.panels = Object.keys(saved.records)
+    const client = makeClient({ 'market.history.list': () => ({ snapshots: [saved] }), 'market.history.get': () => saved })
+    renderAt('/dashboard', client)
+    await act(async () => {})
+    fireEvent.change(screen.getByLabelText('已保存历史日期'), { target: { value: saved.date } })
+    await act(async () => {})
+    const before = callsOf(client, 'market.snapshot').length
+    fireEvent.click(screen.getByRole('img', { name: '板块成交额热力图' }))
+    await act(async () => {})
+    expect(screen.getByText('该日期未保存此板块成分')).toBeTruthy()
+    expect(callsOf(client, 'market.snapshot')).toHaveLength(before)
+    expect(callsOf(client, 'sector.stocks')).toHaveLength(0)
+  })
+  it('shows a failed sector cache status after close while retaining its members', async () => {
+    vi.setSystemTime(new Date('2026-10-27T18:00:00+08:00'))
+    const data = publicationFixture()
+    const meta = { ...fresh, cacheState: 'stale' as const }
+    data.snapshot!.records['sector:BK0475'] = { key: 'sector:BK0475', version: 1, capturedAt: meta.fetchedAt, meta, data: { stocks: [watchQuote], meta } }
+    data.errors['sector:BK0475'] = '成分获取失败，沿用旧快照'
+    const client = makeClient({ 'market.snapshot': () => ({ data, refreshAvailableAt: 0 }) })
+    renderAt('/dashboard', client)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('img', { name: '板块成交额热力图' }))
+    const panel = screen.getByRole('heading', { name: '板块热力 · 电子' }).closest('article')!
+    expect(within(panel).getByText(watchQuote.name)).toBeTruthy()
+    expect(within(panel).getByText('刷新失败')).toBeTruthy()
+    expect(callsOf(client, 'market.snapshot')).toHaveLength(1)
+  })
+  it('renders all thirteen indices and all market panels from one envelope without legacy requests', async () => {
+    const client = makeClient()
+    renderAt('/dashboard', client)
+    await act(async () => {})
+    for (const title of ['指数行情', '市场宽度', '涨停梯队', '板块热力', '榜单', '大盘异动']) expect(screen.getByRole('heading', { name: title })).toBeTruthy()
+    expect(callsOf(client, 'market.snapshot')).toHaveLength(1)
+    for (const endpoint of ['dashboard.get', 'market.breadth', 'market.ladder', 'market.distribution', 'market.arms', 'market.indices', 'market.intraday', 'market.signals']) expect(callsOf(client, endpoint)).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: '展开其余指数' }))
+    expect(within(screen.getByRole('region', { name: '指数行情' })).getAllByRole('article')).toHaveLength(13)
+    expect(callsOf(client, 'market.snapshot')).toHaveLength(1)
+  })
+  it('keeps the complete old envelope visible during pending publication reads', async () => {
+    const pending = deferred<unknown>()
+    let calls = 0
+    const first = publicationFixture()
+    const client = makeClient({ 'market.snapshot': () => ++calls === 1 ? { data: first, refreshAvailableAt: 0 } : pending.promise })
+    renderAt('/dashboard', client)
+    await act(async () => {})
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(calls).toBe(2)
+    expect(screen.getByText('30')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '板块热力' })).toBeTruthy()
+    await act(async () => { pending.resolve({ data: null, refreshAvailableAt: 0 }); await pending.promise })
+    expect(screen.getByText('30')).toBeTruthy()
+  })
+  it('honors the Host manual cooldown without stopping publication reads', async () => {
+    const client = makeClient()
+    renderAt('/dashboard', client)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: '手动刷新今日市场' }))
+    await act(async () => {})
+    expect((screen.getByRole('button', { name: '手动刷新今日市场' }) as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(screen.getByRole('button', { name: '手动刷新今日市场' }).textContent).toContain('30s')
+    expect(callsOf(client, 'market.snapshot').length).toBeGreaterThan(2)
+    expect(callsOf(client, 'dashboard.get')).toHaveLength(0)
+  })
+  it('reads selected history and sector members locally, then resumes publication reads on return', async () => {
+    const saved = historyFixture('2026-10-26')
+    const client = makeClient({ 'market.history.list': () => ({ snapshots: [saved] }), 'market.history.get': () => saved })
+    renderAt('/dashboard', client)
+    await act(async () => {})
+    const before = callsOf(client, 'market.snapshot').length
+    fireEvent.change(screen.getByLabelText('已保存历史日期'), { target: { value: saved.date } })
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(screen.getByText('历史指数 2026-10-26')).toBeTruthy()
+    expect(callsOf(client, 'market.snapshot')).toHaveLength(before)
+    fireEvent.click(screen.getByRole('img', { name: '板块成交额热力图' }))
+    expect(screen.getByText('历史板块成分')).toBeTruthy()
+    expect(callsOf(client, 'sector.stocks')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: '返回今日' }))
+    await act(async () => {})
+    expect(callsOf(client, 'market.snapshot')).toHaveLength(before + 1)
+  })
+  it('shows missing history locally and ignores a late publication response after date selection', async () => {
+    const pending = deferred<unknown>()
+    const saved = historyFixture('2026-10-26')
+    let reads = 0
+    const client = makeClient({ 'market.snapshot': () => ++reads === 1 ? { data: publicationFixture(), refreshAvailableAt: 0 } : pending.promise,
+      'market.history.list': () => ({ snapshots: [saved] }), 'market.history.get': () => null })
+    renderAt('/dashboard', client)
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    fireEvent.change(screen.getByLabelText('已保存历史日期'), { target: { value: saved.date } })
+    await act(async () => {})
+    expect(screen.getByText('该日期暂无历史记录')).toBeTruthy()
+    await act(async () => { pending.resolve({ data: publicationFixture(), refreshAvailableAt: 0 }); await pending.promise })
+    expect(screen.getByText('该日期暂无历史记录')).toBeTruthy()
+  })
+  it('uses the exact published breadth and original source times while showing per-panel failures', async () => {
+    const data = publicationFixture()
+    const width = data.snapshot!.records.breadth!
+    const original = width.meta.fetchedAt
+    width.meta = { ...width.meta, cacheState: 'stale' }
+    width.data = { ...(width.data as object), meta: width.meta }
+    data.errors.breadth = '网络失败'
+    const client = makeClient({ 'market.snapshot': () => ({ data, refreshAvailableAt: 0 }) })
+    renderAt('/dashboard', client)
+    await act(async () => {})
+    const panel = screen.getByRole('heading', { name: '市场宽度' }).closest('article')!
+    expect(within(panel).getByText('30')).toBeTruthy()
+    expect(within(panel).getByText('刷新失败')).toBeTruthy()
+    expect(width.meta.fetchedAt).toBe(original)
   })
 })
 
+function publicationFixture(): MarketSnapshot {
+  const records: Record<string, MarketPanelSnapshot> = {}
+  const add = (key: string, data: unknown, meta = fresh) => { records[key] = { key, version: 1, capturedAt: meta.fetchedAt, meta, data } }
+  add('overview', dashboard.overview)
+  add('industry', dashboard.industry)
+  add('concept', dashboard.concept)
+  for (const key of ['gainers', 'losers', 'amount', 'turnover'] as const) add('rank.' + key, { entries: dashboard.ranks[key], meta: dashboard.rankSources?.[key] ?? fresh })
+  add('breadth', { ...dashboard.overview.breadth, qdate: '2026-10-27', meta: fresh })
+  add('arms', { meta: fresh, point: { date: '2026-10-27', time: '10:00', upCount: 100, downCount: 200, flatCount: 3, upAmount: 300, downAmount: 200, trin: 1 / 3, adRatio: 0.5, amountRatio: 1.5, estimated: false } })
+  add('ladder', { date: '2026-10-27', stocks: [], promotion: null, broken: null, issues: [], meta: fresh })
+  add('distribution', { total: 9, counts: { down10: 1, down5: 1, down2: 1, down0: 1, flat: 1, up0: 1, up2: 1, up5: 1, up10: 1 }, meta: fresh })
+  add('intraday', { date: '2026-10-27', prevClose: 3600, points: [{ time: '10:00', price: 3601, avgPrice: null, volume: 10 }], meta: fresh })
+  add('signals', { date: '2026-10-27', method: 'ths-sector-events-v2', signals: [], meta: fresh })
+  add('global.indices', { indices: GLOBAL_INDICES.map(item => ({ ...dashboard.overview.indices[0]!, code: item.code, name: item.name, marketDate: '2026-10-27', meta: fresh })), meta: fresh })
+  return { id: 'snapshot-' + Date.now(), startedAt: fresh.fetchedAt, publishedAt: fresh.fetchedAt, snapshot: { date: '2026-10-27', records, panels: Object.keys(records), capturedAt: fresh.fetchedAt }, quotes: null, quoteCodes: [], errors: {} }
+}
+
+it('puts the icon-only DSH exit last in the toolbar', async () => {
+  const onClose = vi.fn()
+  render(<HanaiWorkbench client={makeClient({})} initialPath="/watch" onClose={onClose} />)
+  await screen.findByRole('heading', { name: '自选与发现' })
+  const close = screen.getByRole('button', { name: '返回 DSH' })
+  expect(close.parentElement?.lastElementChild).toBe(close)
+  expect(close.querySelector('svg')).not.toBeNull()
+  expect(close.textContent).toBe('')
+  fireEvent.click(close)
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('can return to DSH while bootstrap is pending or has failed', async () => {
+  const onClose = vi.fn()
+  const pending = makeClient({ bootstrap: () => new Promise(() => {}) })
+  const view = render(<HanaiWorkbench client={pending} onClose={onClose} />)
+  fireEvent.click(screen.getByRole('button', { name: '返回 DSH' }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+  view.unmount()
+  const failed = makeClient({ bootstrap: () => { throw new Error('host unavailable') } })
+  render(<HanaiWorkbench client={failed} onClose={onClose} />)
+  await screen.findByText('Hanai Worth 暂时无法启动')
+  fireEvent.click(screen.getByRole('button', { name: '返回 DSH' }))
+  expect(onClose).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole('button', { name: '重新连接' })).not.toBeNull()
+})
+
+it('ignores native URL changes while navigating inside the workbench', async () => {
+  renderAt('/watch')
+  await screen.findByRole('heading', { name: '自选与发现' })
+  act(() => {
+    window.history.replaceState(null, '', '#/session/another')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  })
+  expect(screen.getByRole('heading', { name: '自选与发现' })).not.toBeNull()
+})
+
 function renderAt(path: string, client = makeClient()): { client: HanaiClient } & ReturnType<typeof render> {
-  window.history.replaceState(null, '', `#${path}`)
-  return { client, ...render(<HanaiWorkbench client={client} />) }
+  window.history.replaceState(null, '', '#/native-session')
+  return { client, ...render(<HanaiWorkbench client={client} initialPath={path} />) }
+}
+
+function callsOf(client: HanaiClient, endpoint: string) {
+  const mock = (client as unknown as { call: { mock: { calls: unknown[][] } } }).call.mock
+  return mock.calls.filter(([name]) => name === endpoint)
 }
 
 type CallOverride = (request: unknown, signal?: AbortSignal) => unknown | Promise<unknown>
 
 function makeClient(overrides: Record<string, CallOverride> = {}): HanaiClient {
+  let availableAt = 0
   const call = vi.fn(async (endpoint: string, request?: unknown, signal?: AbortSignal) => {
     const override = overrides[endpoint]
     if (override !== undefined) return override(request, signal)
     switch (endpoint) {
       case 'bootstrap': return bootstrap
+      case 'diagnostics.get': return bootstrap.diagnostics
+      case 'stock-data.status': return { phase: 'idle', asOf: null, latestCompleteDate: null, total: 0, checked: 0, completed: 0, failed: 0, updatedAt: null, availableAt: null, error: null, samples: [] }
+      case 'market.snapshot': {
+        const input = request as { refresh?: boolean; sector?: string }
+        if (input.refresh) availableAt = Date.now() + 60_000
+        const data = publicationFixture()
+        if (input.sector) data.snapshot!.records['sector:' + input.sector] = { key: 'sector:' + input.sector, version: 1, capturedAt: fresh.fetchedAt, meta: fresh, data: { stocks: [watchQuote], meta: fresh } }
+        return { data, refreshAvailableAt: availableAt }
+      }
       case 'dashboard.get': return dashboard
+      case 'market.breadth': return { ...dashboard.overview.breadth, qdate: '2026-10-27', meta: fresh }
+      case 'market.arms': return { meta: fresh, point: { date: '2026-10-27', time: '10:00', upCount: 100, downCount: 200, flatCount: 3, upAmount: 300, downAmount: 200, trin: 1 / 3, adRatio: 0.5, amountRatio: 1.5, estimated: false } }
+      case 'market.ladder': return { date: '2026-10-27', stocks: [], promotion: null, broken: null, issues: [], meta: fresh }
+      case 'market.distribution': return { total: 9, counts: { down10: 1, down5: 1, down2: 1, down0: 1, flat: 1, up0: 1, up2: 1, up5: 1, up10: 1 }, meta: fresh }
+      case 'market.intraday': return { date: '2026-10-27', prevClose: 3600, points: [{ time: '10:00', price: 3601, avgPrice: null, volume: 10 }], meta: fresh }
+      case 'market.signals': return { date: '2026-10-27', method: 'ths-sector-events-v2', signals: [], meta: fresh }
+      case 'market.indices': return { indices: GLOBAL_INDICES.map(item => ({ ...dashboard.overview.indices[0]!, code: item.code, name: item.name, marketDate: '2026-10-27', meta: fresh })), meta: fresh }
+      case 'market.history.list': return { snapshots: [] }
+      case 'market.history.get': return null
       case 'sector.stocks': return { stocks: [watchQuote], meta: fresh }
       case 'watch.quotes': return { quotes: [watchQuote, watchQuoteMissing], meta: stale }
       case 'watch.valuations': return {

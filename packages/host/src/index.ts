@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import manifest from '../../../package.json' with { type: 'json' }
 import { HanaiDatabase } from '../../domain/src/database.ts'
 import { resolveHanaiPaths, ensureHanaiLayout } from '../../domain/src/paths.ts'
 import { ReportStore } from '../../domain/src/reports.ts'
@@ -14,12 +15,12 @@ import {
   validateMasterAssets,
 } from '../../masters/src/index.ts'
 import { DshSessionGateway } from './dsh-session.ts'
-import { badRequest, internalError, isHanaiEndpoint, ok, parseHanaiRequest } from './rpc.ts'
+import { createHanaiRpcHandler } from './rpc.ts'
 import { HanaiService } from './service.ts'
 
 export const name = 'hanai-investment-dsh'
-export const inject = ['connection', 'webServer', 'sessionController', 'workspaceController', 'sessions', 'agentDefaultModel']
-export const VERSION = '0.1.0'
+export const inject = ['connection', 'webServer', 'sessionController', 'workspaceController', 'sessions', 'agentDefaultModel', 'llm']
+export const VERSION = manifest.version
 
 export interface Config {
   dataRoot?: string
@@ -58,16 +59,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     version: VERSION,
   })
 
-  ctx.connection.rpc.handle('/hanai', async (endpoint, payload, signal) => {
-    if (!isHanaiEndpoint(endpoint)) return badRequest(`未知 Hanai endpoint：${endpoint}`)
-    try {
-      const request = parseHanaiRequest(endpoint, payload)
-      return ok(await service.call(endpoint, request, signal))
-    } catch (error) {
-      if (isValidationError(error)) return badRequest(error.message)
-      return internalError(error)
-    }
-  })
+  service.startBackgroundUpdates()
+
+  ctx.connection.rpc.handle('/hanai', createHanaiRpcHandler(service))
 
   ctx.on('session/event', (session, event: SessionEvent) => {
     try {
@@ -77,12 +71,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
   })
 
-  ctx.effect(() => () => database.close(), 'hanai-investment-dsh: close database')
+  ctx.effect(() => () => { service.dispose(); market.dispose(); database.close() }, 'hanai-investment-dsh: close database')
   void service.recover().catch((error) => {
     console.error('[hanai-investment-dsh] recovery failed:', error)
   })
-}
-
-function isValidationError(error: unknown): error is Error {
-  return error instanceof Error && error.name === 'ZodError'
 }

@@ -1,6 +1,17 @@
+import { createRequire } from 'node:module'
 import { defineConfig } from 'vitest/config'
 
+const require = createRequire(import.meta.url)
+
 export default defineConfig({
+  resolve: {
+    // DSH serves the browser primitive through its ModuleLoader. Vitest
+    // renders the same source through Vite without booting that loader.
+    alias: [{
+      find: /^@deepseek-ai\/dsh-client-ui-primitives$/,
+      replacement: require.resolve('@deepseek-ai/dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx'),
+    }],
+  },
   test: {
     environment: 'node',
     include: [
@@ -9,12 +20,6 @@ export default defineConfig({
       'scripts/**/*.spec.ts',
       'tests/**/*.spec.ts',
     ],
-    server: {
-      // The shared DSH Markdown primitive imports its KaTeX stylesheet. Keep
-      // the package inside Vite's transform pipeline so jsdom tests do not ask
-      // Node to load CSS as an ESM module.
-      deps: { inline: ['@deepseek-ai/dsh-client-ui-primitives'] },
-    },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

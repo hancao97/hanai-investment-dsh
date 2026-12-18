@@ -1,31 +1,39 @@
 # Hanai Worth · 值见 DSH 总体架构设计
 
 - 状态：核心架构已实现
-- 更新日期：2026-10-18
-- 当前运行版本：`@deepseek-ai/dsh@0.2.1-rc.2`（2026-10-18 完成适配）
+- 更新日期：2026-11-19
+- DSH 运行兼容范围：`>=0.3.0-rc.1 <0.4.0-0`
 - 首版 DSH 分析基线：`deepseek-harness@b150a551b8d465e31e418e1b2eaf5e79bbb7d28e`
 
 ## 1. 结论
 
+### 源码导航
+
+2026-12-18 核对源码（基线 `f68a36f`）。以下说明覆盖工作台入口和行情读取，部署实例需另验。
+
+- [工作台入口](../packages/client-workbench/src/index.tsx) 的 `apply` 向 DSH 注册侧栏和主面板。[HanaiWorkbench](../packages/client-workbench/src/app.tsx) 以组件状态管理内部路由，关闭时交回 DSH。
+- [Host RPC](../packages/host/src/rpc.ts) 将请求交给[业务服务](../packages/host/src/service.ts)。今日市场通过 `market.snapshot` 读取[行情快照](../packages/host/src/market-snapshots.ts)，历史归档使用[领域数据库](../packages/domain/src/database.ts)。详见[历史口径](market-page-history.md)、[宏观数据](macro-data-architecture.md)。
+- [Profile 装配](dsh-profile-deployment.md) · [启动验收](startup-and-verification.md) · [测试工作区](../tests/README.md)
+
 Hanai Worth · 值见当前以兼容包名 `hanai-investment-dsh` 实现为一个树外 DeepSeek Harness Bundle。它复用 DSH 的模型、凭据、Agent、Session、会话历史、流式事件和 Web Client 插件机制；Hanai Worth 自己拥有股票、行情、估值、自选、大师研判、专家开放对谈、报告版本和聊天呈现等业务能力。
 
-新 UI 全部使用 React 重写，并保留旧版五页基线；2026-08-23 新增一级“专家对谈”，当前导航为“今日市场、自选与发现、大师研判、专家对谈、专家中心、设置与诊断”。个股、研判和对谈详情都是可直接访问的详情路由。`hanai-investment` Profile 启动后在 `shell.overlay` 中自动挂载全屏常驻的 Hanai 工作台；Workbench 自己同步 Hash 路由，因此无需 DSH 新增通用 Router Slot。Hanai 自己渲染消息时间线和 composer，所有轮次仍发送给绑定的 DSH Session。
+React 工作台包含行情、选股和投研页面，侧栏结构见 [入口和页面容器](#61-入口和页面容器)。Hanai 默认安装到 `web`，通过 `sidebar.panellist` 入口选中 `main` 面板，按需挂载工作台；返回后卸载工作台并显示原生会话。内部路由使用内存状态，不改写 DSH 的 URL。Hanai 自己渲染消息时间线和 composer，所有轮次仍发送给绑定的 DSH Session。
 
-该结构不向 Hanai 用户展示 DSH 原生聊天页面，但仍复用 DSH 的 Session 持久化、Agent、队列、取消、恢复和事件流。Hanai 只重写呈现和交互层，不实现第二套 Agent 运行时或聊天存储。
+该结构保留 DSH 原生聊天、模型设置及其它插件，Hanai 内部仍复用 DSH 的 Session 持久化、Agent、队列、取消、恢复和事件流。Hanai 只重写呈现和交互层，不实现第二套 Agent 运行时或聊天存储。
 
 ## 2. 目标与非目标
 
 ### 2.1 目标
 
 - 以可安装的 DSH Bundle 发布，不 fork DSH。
-- 保留旧版五个一级页面的名称、相对顺序、布局和交互，并新增不绑定股票或报告的“专家对谈”。
+- 保留旧版主要页面的名称、布局和交互，并提供不绑定股票或报告的「专家对谈」。
 - 使用 ECharts 复原板块 `treemap`、分时/日周月 K 线、五维雷达和价值曲线的数据及交互语义。
 - 使用 DeepSeek 模型生成大师研判报告。
 - 页面可以设置、删除和验证 DeepSeek API Key，但不读取或保存明文副本。
 - 每份报告与一个持久 DSH Session 绑定，报告完成后可以和原大师持续对话。
 - 每次开放对谈与一个独立持久 DSH Session 和专家快照绑定，但不创建或封存 `REPORT.md`。
 - 正式报告通过校验、哈希和原子封存保持不可变；版本机制是内部实现边界，不作为新增的一级产品能力。
-- 通过 `location.hash` 提供旧路由语义对应的 deep-link、刷新恢复以及浏览器前进/后退。
+- 工作台内保留全部页面及详情导航，不占用原生会话地址；关闭或刷新后重新进入默认页面，业务记录继续持久保存。
 - 提供普通亮色和黑夜模式；主题切换只替换语义 token，不改变 DOM、尺寸、顺序、图表数据或业务色。
 - 新旧数据目录完全隔离，新版只初始化自己的空数据根。
 - 桌面和本地优先，不建设 Hanai 云端业务后端。
@@ -43,7 +51,7 @@ Hanai Worth · 值见当前以兼容包名 `hanai-investment-dsh` 实现为一�
 
 ```mermaid
 flowchart LR
-    User["用户"] --> Workbench["Hanai React 工作台\nshell.overlay"]
+    User["用户"] --> Workbench["Hanai React 工作台\nmain panel"]
     Workbench --> ReportView["Hanai 报告页面"]
     Workbench --> Chat["Hanai 聊天页面"]
 
@@ -116,7 +124,7 @@ DSH 当前没有发布稳定的树外 Client Plugin 构建 SDK。首版在本仓
 - 研判 Session Projection；
 - 大师资源发现与工作区安装器。
 
-插件安装到独立的 `hanai-investment` Profile。Profile 由 DSH Base、Web App 和 Hanai Bundle 组成；官方 `web` Profile 保持不变。Hanai 不覆盖凭据、Session Persistence 或 WebServer，并只禁用会覆盖 Hanai 首次配置体验的原生 Models Onboarding Surface。
+插件默认安装到 `web`，在已有 Base 与 Web App 之后加载；其它插件及配置保留。原生模型设置保持启用。Host 与 Client 双入口不变，业务数据仍使用原专用目录。详见 [部署指南](dsh-profile-deployment.md)。
 
 ### 5.2 Host/Client 边界
 
@@ -129,35 +137,31 @@ DSH 当前没有发布稳定的树外 Client Plugin 构建 SDK。首版在本仓
 
 ### 6.1 入口和页面容器
 
-`client-workbench` 在 `shell.overlay` 注册 Hanai 工作台，并在插件激活后直接显示。生产配置中工作台没有“关闭并返回 DSH”动作；它是 `hanai-investment` Profile 唯一的产品界面。开发配置可以显式启用宿主调试出口，但默认关闭，且不得成为用户导航的一部分。
+`client-workbench` 在 `sidebar.panellist` 添加「值见」，与同 id 的 `main` 面板关联。只有选择该面板才通过 React portal 挂载全屏工作台；「返回 DSH」调用 `layout.selectPanel(null)`，工作台卸载，原会话地址保留。加载中和失败时同样可返回。
 
-`shell.overlay` 里的 “shell” 指 DSH 的页面框架，不是命令行 Shell。它是 `ui-layout` 在 Sidebar、Conversation 和 Details 之上声明的一个列表 Slot；Hanai 插件在这个最上层 Slot 中常驻渲染覆盖整个 Frame 的工作台。
+内部页面使用内存导航，`initialPath` 供测试或嵌入使用，不写 `location.hash`、浏览器历史或原生会话状态。关闭或刷新后重新进入今日市场；持久业务记录与宿主后台任务不受影响。
 
-```text
-DSH AppFrame
-├── sidebar
-├── conversation
-├── details
-└── shell.overlay            # 最上层；Hanai Workbench 打开时占满 Frame
-```
+工作台挂载时展开所有导航分组。手动开合状态保存在工作台的内存中，切换内部路由时保留，重新挂载时恢复默认展开。当前路由决定高亮，详情页点亮所属的列表入口。
 
-它的交互效果是完整的全屏应用，不是新窗口或 iframe。工作台根元素负责恢复 pointer events、焦点管理、滚动管理和窄屏布局；生产模式下 Escape 不会退出到 DSH 原生聊天。若工作台启动失败，必须渲染 Hanai 自己的故障页和重试/诊断操作，不得把原生 DSH Conversation 当作降级界面。
+下表列出工作台内部路径和侧栏分组。
 
-工作台是一个完整、常驻的 React Surface，内部导航状态与 `location.hash` 双向同步。空 Hash 默认进入 `#/dashboard`；刷新、直接访问、浏览器前进和后退均恢复同一页面。路由与旧版语义一一对应：
-
-| 页面 | Hash 路由 | 结构边界 |
-| --- | --- | --- |
-| 今日市场 | `#/dashboard` | 六大指数 → 市场宽度 → 左侧板块热力图、右侧榜单 |
-| 自选与发现 | `#/watch` | 分组工具栏 → 原字段/排序语义的自选表格 |
-| 大师研判 | `#/judgements` | 股票/分析人筛选 → 三列研判卡片；详情为 `#/judgements/:id` |
-| 专家对谈 | `#/expert-chats` | 对谈记录 → 专家选择或开放聊天；详情为 `#/expert-chats/:id` |
-| 专家中心 | `#/personas` | 普通页头 → 两列专家信息卡 |
-| 设置与诊断 | `#/settings` | Agent、数据源、本地存储、关于声明；DSH 凭据嵌入此页 |
-| 个股详情 | `#/stock/:secId` | 行情与基本面左列、估值与价值曲线右列；不是一级导航 |
+| 一级菜单 | 页面 | 内部路径 | 结构边界 |
+| --- | --- | --- | --- |
+| 市场观察 | 今日市场 | `#/dashboard` | 六大指数 → 市场宽度 → 左侧板块热力图、右侧榜单 |
+| 市场观察 | 宏观数据 | `#/dashboard/macro` | 研究主题和指标卡片 |
+| 选股工具 | 自选与发现 | `#/watch` | 分组工具栏 → 原字段/排序语义的自选表格 |
+| 选股工具 | 市场扫描 | `#/market-scan` | 财务筛选与结果列表 |
+| 选股工具 | AI选股 | `#/screener` | 筛选对话与候选结果，详情为 `#/screener/:id` |
+| 研究与专家 | AI研究助手 | `#/research` | 研究对话与历史，详情为 `#/research/:id` |
+| 研究与专家 | 大师研判 | `#/judgements` | 股票/分析人筛选 → 三列研判卡片；详情为 `#/judgements/:id` |
+| 研究与专家 | 专家对谈 | `#/expert-chats` | 对谈记录 → 专家选择或开放聊天；详情为 `#/expert-chats/:id` |
+| 研究与专家 | 专家中心 | `#/personas` | 普通页头 → 两列专家信息卡 |
+| 设置与诊断 | 设置与诊断 | `#/settings` | Agent、数据源、本地存储、关于声明；DSH 凭据嵌入此页 |
+| 页面内入口 | 个股详情 | `#/stock/:secId` | 行情与基本面左列、估值与价值曲线右列 |
 
 全局壳层也遵循旧版几何基线：176px 左侧栏、46px 顶栏、顶栏左侧股票搜索和一致的内容起点。主题按钮可以使用旧顶栏右侧空位，但不能挤压搜索或改变内容布局。
 
-Overlay 只是 DSH 当前缺少通用业务页槽时的容器选择，不改变业务组件边界或 Hash 深链接。未来若 DSH 提供 `shell.page`，工作台各页面可以迁入新 Slot，而 Host、Domain、RPC、路由语义和页面组件保持不变。
+面板使用 DSH 公开 Slot 和 Layout 接口，不替换原生侧栏、会话或其它插件。内部页面组件、Host、Domain 与 RPC 保持原业务边界。
 
 ### 6.2 报告与 Hanai 自有聊天
 
@@ -426,7 +430,7 @@ Provider 传输层使用 Node/DSH Host 能力重写，不能继续依赖 Electro
 - 报告封存目录不作为 Agent cwd，也不授予 Agent 写权限。
 - 不沿用旧版 `danger-full-access + never`。
 - 网络 Provider 使用明确的目标和超时；错误消息在进入 UI 前脱敏。
-- Connection RPC 使用 DSH 0.2 的浏览器认证以及 Host/Origin 校验；默认监听 loopback。Hanai Profile 为 Connection 声明显式 `webServer` 依赖，使独立 `/hanai` 通道可以注册到同一个受认证保护的 Web 服务。
+- Connection RPC 使用 DSH 的浏览器认证以及 Host/Origin 校验，默认监听 loopback。`/hanai` 通道仅处理 DSH 所有者的请求。
 - 报告属于投资研究辅助内容，界面和导出均保留数据时点、不确定性和非收益承诺提示。
 
 ## 12. 测试策略
@@ -443,7 +447,7 @@ Provider 传输层使用 Node/DSH Host 能力重写，不能继续依赖 Electro
 
 - 从发布产物安装 Hanai Bundle 到临时 DSH Profile；
 - 启动 Host 和 Web Client Plugin；
-- 验证 `shell.overlay` 自动常驻、原生 Conversation 不可见和 Hanai 聊天页面；
+- 验证原生会话默认可用、侧栏进入/返回值见、模型设置及其它插件共存；
 - 验证 Client Bundle 没有第二份 React；
 - 验证 CSS 在卸载/HMR 后清理；
 - 验证缺少 Host 注入时启动明确失败。
@@ -465,30 +469,30 @@ Provider 传输层使用 Node/DSH Host 能力重写，不能继续依赖 Electro
 | --- | --- | --- |
 | 树外 Bundle / Client Bundle | 已实现 | 根包 sibling roles、单文件 `lib/client.js`、ModuleLoader 协议测试 |
 | Domain / SQLite / 数据隔离 | 已实现 | 路径权限、migration、Provider 与报告封存测试 |
-| 六页壳层与 Hash 路由 | 已实现 | 保留旧版五页并新增 `#/expert-chats`；全部详情路由可刷新并支持前进/后退 |
+| 工作台与内部导航 | 已实现 | 保留全部业务页及详情导航，不占用原生会话 URL |
 | 市场、自选、个股、估值 | 已实现 | 旧版布局、字段与真实 Provider 降级链；所有来源必须显示 fresh/stale/fallback |
 | ECharts 图表 | 已实现 | treemap、分时/K 线、雷达和价值曲线；图表语义由固定 fixture 约束 |
 | 大师研判与报告版本 | 已实现 | 独立工作区、能力包快照、同一 Session、原子封存与 SHA-256 |
 | 专家开放对谈 | 已实现 | 独立业务索引/工作区/Session，不绑定股票或 `REPORT.md`，孙宇晨仅开放对谈 |
 | Hanai 自绘聊天 | 已实现 | 历史、流式、工具树、queue/steer/cancel、审批、问题响应和生命周期冻结 |
 | 亮色/黑夜主题 | 已实现 | 只切换 Workbench 语义 token，SQLite 持久化，布局与图表语义不变 |
-| 独立 Profile | 已实现 | 临时 `DSH_HOME` 上真实安装、配置校验和随机端口启动 |
+| Web 插件共存 | 已验证 | 隔离 `DSH_HOME` 上 tarball 安装、校验、浏览器进入/返回、Codex 插件共存及卸载；见部署指南 |
 | 后续演进 | 持续 | 正式树外 Client SDK、更完整附件与供应商 SLA |
 
 ## 14. 首版验收标准
 
 只有同时满足以下条件，首版才算完成：
 
-1. 用户可以安装 Bundle 并启动 `hanai-investment` Profile，且官方 `dsh web` 不受影响。
+1. 用户可以把插件装到 `web`，保留原生界面、模型设置及其它插件。
 2. 页面可以配置 DeepSeek Key，明文不进入 Hanai 数据目录。
-3. 保留旧版五个一级页面并新增“专家对谈”；个股、研判和对谈详情保留 Hash 深链语义。
+3. 保留全部业务页及详情导航，内部导航不改变原生会话 URL。
 4. 六位大师均可创建研判；七位专家均可创建开放对谈；每次任务有独立工作区和 DSH Session。
 5. 报告校验后形成带 SHA-256 的不可变快照。
 6. 报告和消息时间线出现在 Hanai 自有研判详情页中，不要求显示 DSH 原生聊天。
 7. 用户可以通过 Hanai composer 在同一 Session 继续追问，重启后仍可恢复。
 8. treemap、分时/K 线、雷达与价值曲线均由 ECharts 呈现，并保持旧版数据语义。
 9. 普通亮色/黑夜模式只改变 token；两种主题的布局、DOM 和业务色一致。
-10. Hash deep-link 可直接打开、刷新和前进/后退。
+10. 进入、内部导航、返回不改变原生 URL，加载失败仍可返回 DSH。
 11. 新版不会检测或读取旧版 `~/.hanai-investment`。
 12. Agent 没有报告封存目录或凭据文件的写权限。
 13. 发布产物通过真实 DSH Profile 启动和关键链路测试。
@@ -496,7 +500,7 @@ Provider 传输层使用 Node/DSH Host 能力重写，不能继续依赖 Electro
 ## 15. 已知风险
 
 - DSH 仍处于 pre-release，Client Bundle 和 Slot API 可能变化；必须锁版本并维护兼容测试。
-- 当前没有通用 Page/Router Slot；Workbench 以 Hash Router 提供 deep-link，未来迁移 Slot 时必须保持既有路由语义。
+- 内部导航没有浏览器深链接，关闭或刷新后重新进入默认页；持久记录仍可从列表恢复。
 - Client Bundle 是单文件 closure；新增第三方 UI/图表依赖必须受包体预算约束。
 - 自有聊天页需要跟踪 DSH Session 事件语义；DSH 升级时必须通过历史折叠、流式、取消和恢复的兼容测试。
 - 东方财富实时集群会拒绝部分 Node TLS 指纹；实现必须快速降级到东财延迟行情与腾讯分时/K 线，并在 UI 明确展示来源，不能标成 LIVE。

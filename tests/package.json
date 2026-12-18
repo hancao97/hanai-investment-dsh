@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "test:live": "node --test tests/navigation.live.cjs" },
+  "devDependencies": { "playwright": "1.62.1" }
+}

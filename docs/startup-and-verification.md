@@ -1,5 +1,10 @@
 # Hanai Worth · 值见 DSH 启动与验收报告
 
+当前可执行用例见[测试工作区](../tests/README.md)。前后端验收产物统一保存在 `tests/artifacts/`，下文历次验收记录仅代表对应版本。
+
+> 本文包含独立 Profile 阶段的历史验收记录；当前分支已改为 `web` 普通插件，当前版本和安装命令见 [README](../README.md#运行要求)，Profile 装配规则见 [插件部署指南](dsh-profile-deployment.md)。旧验收不能作为本次插件迁移的运行证明。
+
+
 > 最近适配验收：2026-10-18；首版验收：2026-08-23
 
 ## 1. 结论
@@ -10,9 +15,9 @@ Hanai Worth · 值见当前以兼容包名 `hanai-investment-dsh` 和独立 DSH 
 
 | 组件 | 实测版本 |
 | --- | --- |
-| Node.js | `v22.22.0` |
+| Node.js | `>=24.9.0` |
 | pnpm | `11.7.0` |
-| DeepSeek Harness | `0.2.1-rc.2` |
+| DeepSeek Harness | `0.2.2-rc.2` |
 | Profile | `hanai-investment` |
 | 默认监听 | `http://127.0.0.1:3080` |
 
@@ -29,7 +34,7 @@ pnpm --version
 在仓库根目录执行：
 
 ```bash
-npm install -g @deepseek-ai/dsh@0.2.1-rc.2
+npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 pnpm install --frozen-lockfile
 pnpm run build
 pnpm run profile:install -- --package .
@@ -164,6 +169,18 @@ pnpm run profile:verify
 ### `profile:install` 报“未知参数：--”
 
 当前仓库已经兼容 pnpm 11 传入的参数分隔符。请先重新执行 `pnpm run build`，确认使用的是最新 `lib/install-profile.js`，再运行安装命令。
+
+### Windows 上 `profile:install` 报 `spawnSync dsh ENOENT`
+
+Windows 的 npm 全局 CLI 是 `.cmd` shim，Node 的 `spawnSync` 不经 shell 无法执行。仓库已通过 `scripts/win-spawn.ts` 的 `spawnSyncShell` 封装修复；若仍复现，先 `pnpm run build` 确认 `lib/` 产物为最新（`profile:install` 只在 `pnpm install` 生命周期重建，改动 `scripts/` 后必须手动 build），再重试。
+
+### Windows 上报“无法从 dsh 定位 @deepseek-ai/dsh 安装目录”
+
+npm 全局布局中 shim 与实际包分居两处（`node_global\dsh.cmd` 与 `node_global\node_modules\@deepseek-ai\dsh`）。`scripts/profile-contract.ts` 的 `resolveDshInstallAnchor` 已支持该布局并探测兄弟 `node_modules`；同样需要先 `pnpm run build` 刷新 `lib/` 产物。
+
+### Windows 上报“dsh-tools 错误地从 profile 内解析”
+
+Profile（通常在 C 盘）与 DSH 安装目录（可能在其它盘符）分属不同盘时，`path.relative` 返回绝对路径。校验已追加 `isAbsolute` 分支，属于合法跨盘布局，重新 build 后即通过。
 
 ### 页面能打开但 Agent 无法运行
 

@@ -55,7 +55,7 @@ export function createChatSessions(ctx: Context): ChatSessions {
   return {
     list: ctx.sessions.list,
     retain(id) {
-      const reference = ctx.sessions.retain(id, { source: 'hanaiChat' })
+      const reference = ctx.sessions.retain(id, { source: 'hanaiChat', facets: { conversation: true } })
       const disposers: (() => void)[] = []
       try {
         const binding = reference.binding
@@ -64,14 +64,14 @@ export function createChatSessions(ctx: Context): ChatSessions {
         conversation.activate('chat')
         const chat = conversation.target('chat')
         const inbox = native.projections.faceOf('inbox')
-        const status = ctx.uiSession.sessionStatus
+        const interactions = ctx.uiSession.pendingInteractions
         let cached: ConversationSnapshot | undefined
         const listeners = new Set<() => void>()
         const publish = () => {
           cached = undefined
           for (const listener of listeners) listener()
         }
-        for (const source of [native, chat, inbox, status]) disposers.push(source.subscribe(publish))
+        for (const source of [native, chat, inbox, interactions]) disposers.push(source.subscribe(publish))
         const session: SessionFace = {
           sessionId: native.sessionId,
           projections: native.projections,
@@ -79,6 +79,7 @@ export function createChatSessions(ctx: Context): ChatSessions {
           prompt: native.prompt.bind(native),
           cancel: native.cancel.bind(native),
           loadOlder: native.loadOlder.bind(native),
+          consumeOlder: native.consumeOlder.bind(native),
           loadThrough: native.loadThrough.bind(native),
           updateQueue: native.updateQueue.bind(native),
           rename: native.rename.bind(native),
@@ -90,7 +91,7 @@ export function createChatSessions(ctx: Context): ChatSessions {
           },
           getSnapshot() {
             if (cached !== undefined) return cached
-            const pending = status.getSnapshot().get(id)?.pendingInteraction
+            const pending = interactions.getSnapshot().get(id)
             const input = (inbox.getSnapshot() as InboxState | undefined) ?? EMPTY_INBOX
             cached = {
               ...native.getSnapshot(),

@@ -21,13 +21,13 @@ function harness() {
     'next-turn': [{ id: 'queue-1', content: [{ type: 'text', text: '下一问' }] }],
     'next-step': [{ id: 'steer-1', content: [{ type: 'text', text: '立即补充' }] }],
   })
-  const status = observable(new Map<string, { pendingInteraction?: unknown }>())
+  const status = observable(new Map<string, unknown>())
   const native = {
     ...lifecycle,
     sessionId: 'session-1',
     projections: { faceOf: vi.fn(() => inbox) },
     beginSubmission: vi.fn(), prompt: vi.fn().mockResolvedValue({ ok: true }),
-    cancel: vi.fn(), loadOlder: vi.fn(), loadThrough: vi.fn(), updateQueue: vi.fn(),
+    cancel: vi.fn(), loadOlder: vi.fn(), consumeOlder: vi.fn(), loadThrough: vi.fn(), updateQueue: vi.fn(),
     rename: vi.fn(), command: vi.fn(), readAttachment: vi.fn(),
   }
   const release = vi.fn()
@@ -38,16 +38,16 @@ function harness() {
   const context = {
     sessions: { list: observable({}), retain },
     uiConversation: { binding },
-    uiSession: { sessionStatus: status },
+    uiSession: { pendingInteractions: status },
   } as unknown as Context
   return { context, lifecycle, chat, inbox, status, native, release, retain, conversation, binding, reference }
 }
 
-describe('DSH 0.2 chat source ownership', () => {
+describe('DSH chat source ownership', () => {
   it('retains an explicit session and joins separately published transcript, inbox, and interaction state', () => {
     const h = harness()
     const reference = createChatSessions(h.context).retain('session-1' as SessionId)
-    expect(h.retain).toHaveBeenCalledWith('session-1', { source: 'hanaiChat' })
+    expect(h.retain).toHaveBeenCalledWith('session-1', { source: 'hanaiChat', facets: { conversation: true } })
     expect(h.conversation.activate).toHaveBeenCalledWith('chat')
     const before = reference.session.getSnapshot()
     expect(reference.session.getSnapshot()).toBe(before)
@@ -59,7 +59,7 @@ describe('DSH 0.2 chat source ownership', () => {
     const listener = vi.fn()
     const unsubscribe = reference.session.subscribe(listener)
     const pending = { kind: 'approval', key: 'approval-1' }
-    h.status.publish(new Map([['session-1', { pendingInteraction: pending }]]))
+    h.status.publish(new Map([['session-1', pending]]))
     expect(listener).toHaveBeenCalledOnce()
     expect(reference.session.getSnapshot().pending).toEqual([pending])
     expect(reference.session.getSnapshot()).not.toBe(before)

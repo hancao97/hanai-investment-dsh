@@ -148,7 +148,7 @@ function makeClient(
       set: doubles.set ?? vi.fn(),
       unset: doubles.unset ?? vi.fn(),
     },
-    session: { modelCatalog: doubles.models ?? vi.fn() },
+    models: { catalog: doubles.models ?? vi.fn() },
   }
   const context = { get: () => connection, remote } as unknown as ClientContext
   return new HanaiClient(context)
