@@ -269,14 +269,44 @@ export function buildTreemapOption(
   }
 }
 
+function fairValueGuide(value: number | null, palette: ChartPalette) {
+  if (value === null || !Number.isFinite(value) || value <= 0) return null
+  return {
+    axis: {
+      min: ({ min }: { min: number }) => value < min ? value * 0.95 : null,
+      max: ({ max }: { max: number }) => value > max ? value * 1.05 : null,
+    },
+    line: {
+      name: '当前大师价值',
+      yAxis: value,
+      lineStyle: { color: palette.gold, type: 'dashed', width: 1.4 },
+      label: {
+        show: true,
+        position: 'insideEndTop',
+        formatter: `当前大师价值 ¥${value.toFixed(2)}`,
+        color: palette.gold,
+        backgroundColor: palette.tooltipBackground,
+        borderColor: palette.gold,
+        borderWidth: 1,
+        borderRadius: 4,
+        padding: [4, 6],
+        fontSize: 11,
+        fontWeight: 600,
+      },
+    },
+  }
+}
+
 export function buildTrendOption(
   points: TrendPoint[],
   prevClose: number | null = null,
   palette: ChartPalette = DARK_CHART_PALETTE,
+  currentFairValue: number | null = null,
 ): EChartsCoreOption | null {
   if (points.length === 0) return null
   const base = prevClose !== null && Number.isFinite(prevClose) ? prevClose : null
   const axis = axisStyle(palette)
+  const fairValue = fairValueGuide(currentFairValue, palette)
   return {
     tooltip: {
       trigger: 'axis',
@@ -302,7 +332,7 @@ export function buildTrendOption(
       { type: 'category', data: points.map((point) => point.time), gridIndex: 1, ...axis, axisLabel: { show: false } },
     ],
     yAxis: [
-      { scale: true, gridIndex: 0, ...axis },
+      { scale: true, gridIndex: 0, ...axis, ...(fairValue?.axis ?? {}) },
       { gridIndex: 1, axisLabel: { show: false }, splitLine: { show: false } },
     ],
     series: [
@@ -313,12 +343,16 @@ export function buildTrendOption(
         showSymbol: false,
         lineStyle: { color: palette.gold, width: 1.4 },
         areaStyle: { color: palette.goldArea },
-        markLine: base !== null
+        markLine: base !== null || fairValue !== null
           ? {
+              silent: true,
               symbol: 'none',
               label: { show: false },
               lineStyle: { color: palette.axisLabel, type: 'dashed', width: 1 },
-              data: [{ yAxis: base }],
+              data: [
+                ...(base === null ? [] : [{ yAxis: base }]),
+                ...(fairValue === null ? [] : [fairValue.line]),
+              ],
             }
           : undefined,
       },
@@ -527,9 +561,11 @@ export function buildKlineOption(
   maMode: KlineMaMode = 'short',
   period: KLinePeriod = 'daily',
   turningMarkersVisible = true,
+  currentFairValue: number | null = null,
 ): EChartsCoreOption | null {
   if (bars.length === 0) return null
   const axis = axisStyle(palette)
+  const fairValue = fairValueGuide(currentFairValue, palette)
   const study = buildKlineMaStudy(bars, maMode)
   const [fastPeriod, slowPeriod] = study.periods
   const fastAverage = study.averages[fastPeriod] ?? []
@@ -604,7 +640,7 @@ export function buildKlineOption(
       },
     ],
     yAxis: [
-      { scale: true, gridIndex: 0, ...axis, axisPointer: { show: true, label: { show: true } } },
+      { scale: true, gridIndex: 0, ...axis, ...(fairValue?.axis ?? {}), axisPointer: { show: true, label: { show: true } } },
       { gridIndex: 1, axisLabel: { show: false }, splitLine: { show: false }, axisPointer: { show: true, label: { show: true } } },
     ],
     dataZoom: [
@@ -630,6 +666,9 @@ export function buildKlineOption(
           borderColor: palette.up,
           borderColor0: palette.down,
         },
+        ...(fairValue === null ? {} : {
+          markLine: { silent: true, symbol: 'none', data: [fairValue.line] },
+        }),
         ...(turningMarkers.length === 0 ? {} : {
           markPoint: {
             silent: true,

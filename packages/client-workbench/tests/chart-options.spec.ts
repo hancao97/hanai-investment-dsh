@@ -386,6 +386,49 @@ describe('legacy-compatible chart options', () => {
     expect(priceOnlyTooltip).toContain('偏离 +10.00%')
   })
 
+  it('shows the current fair value on every K-line period and keeps it within the price axis', () => {
+    const bars: KLineBar[] = [{ date: '2026-12-25', open: 138, close: 141.3, high: 143, low: 137, volume: 100, amount: null }]
+    for (const period of ['daily', 'weekly', 'monthly'] as const) {
+      const option = inspect(buildKlineOption(bars, LIGHT_CHART_PALETTE, null, 'medium', period, false, 149.58))
+      expect(option.series?.find(item => item.name === 'K 线')).toMatchObject({
+        data: [[138, 141.3, 137, 143]],
+        markLine: {
+          symbol: 'none',
+          data: [{
+            name: '当前大师价值',
+            yAxis: 149.58,
+            lineStyle: { color: LIGHT_CHART_PALETTE.gold, type: 'dashed' },
+            label: { show: true, formatter: '当前大师价值 ¥149.58', position: 'insideEndTop' },
+          }],
+        },
+      })
+      const yAxis = (option.yAxis as Array<{ min: (range: { min: number }) => number | null; max: (range: { max: number }) => number | null }>)[0]!
+      expect(yAxis.max({ max: 143 })).toBeGreaterThan(149.58)
+      expect(yAxis.max({ max: 160 })).toBeNull()
+      expect(yAxis.min({ min: 160 })).toBeLessThan(149.58)
+      expect(yAxis.min({ min: 137 })).toBeNull()
+      expect(option.series?.find(item => item.name === '成交量')?.markLine).toBeUndefined()
+    }
+  })
+
+  it('shows current fair value together with the previous close on the intraday price chart', () => {
+    const option = inspect(buildTrendOption([
+      { time: '09:30', price: 141.3, avgPrice: 140, volume: 100 },
+    ], 136.49, DARK_CHART_PALETTE, 149.58))
+    expect(option.series?.find(item => item.name === '价格')?.markLine).toMatchObject({
+      data: [{ yAxis: 136.49 }, { name: '当前大师价值', yAxis: 149.58, label: { show: true } }],
+    })
+    expect(option.series?.find(item => item.name === '成交量')?.markLine).toBeUndefined()
+  })
+
+  it('omits the fair-value guide when valuation is missing or invalid', () => {
+    const bars: KLineBar[] = [{ date: '2026-12-25', open: 138, close: 141.3, high: 143, low: 137, volume: 100, amount: null }]
+    for (const value of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const option = inspect(buildKlineOption(bars, DARK_CHART_PALETTE, null, 'short', 'daily', false, value))
+      expect(option.series?.find(item => item.name === 'K 线')?.markLine).toBeUndefined()
+    }
+  })
+
   it('uses only real nearest source points in sparse valuation tooltips and prefers the prior point on a tie', () => {
     const valuation = valuationSummary({
       price: [['2026-01-02', 12], ['2026-02-13', 14]],

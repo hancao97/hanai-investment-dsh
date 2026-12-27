@@ -1137,10 +1137,10 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
   const chartOption = useMemo(() => {
     if (detail === null) return null
     if (chart === 'trend') {
-      return buildTrendOption(detail.trend, detail.trendPrevClose ?? detail.quote?.prevClose ?? detail.metrics?.prevClose ?? null, palette)
+      return buildTrendOption(detail.trend, detail.trendPrevClose ?? detail.quote?.prevClose ?? detail.metrics?.prevClose ?? null, palette, detail.valuation?.medps ?? null)
     }
-    return buildKlineOption(detail[chart], palette, chart === 'daily' ? dailyViewWindow : null, klineMaMode, chart, turningMarkersVisible)
-  }, [chart, dailyViewWindow, detail?.daily, detail?.metrics?.prevClose, detail?.monthly, detail?.quote?.prevClose, detail?.trend, detail?.trendPrevClose, detail?.weekly, klineMaMode, palette, turningMarkersVisible])
+    return buildKlineOption(detail[chart], palette, chart === 'daily' ? dailyViewWindow : null, klineMaMode, chart, turningMarkersVisible, detail.valuation?.medps ?? null)
+  }, [chart, dailyViewWindow, detail?.daily, detail?.metrics?.prevClose, detail?.monthly, detail?.quote?.prevClose, detail?.trend, detail?.trendPrevClose, detail?.valuation?.medps, detail?.weekly, klineMaMode, palette, turningMarkersVisible])
 
   if (detail === null) return <Page><PageSkeleton cards={5} /></Page>
 

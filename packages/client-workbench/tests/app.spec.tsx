@@ -21,13 +21,14 @@ import { HanaiWorkbench } from '../src/app.tsx'
 import type { HanaiClient } from '../src/api.ts'
 
 vi.mock('../src/echarts.tsx', () => ({
-  EChart: ({ ariaLabel, option, onChartClick, onDataZoom, onAxisPointerUpdate, onPointerLeave }: { ariaLabel?: string; option?: { series?: Array<{ name?: string; data?: number[][] }> }; onChartClick?: (params: unknown) => void; onDataZoom?: (params: unknown) => void; onAxisPointerUpdate?: (params: unknown) => void; onPointerLeave?: () => void }) => {
+  EChart: ({ ariaLabel, option, onChartClick, onDataZoom, onAxisPointerUpdate, onPointerLeave }: { ariaLabel?: string; option?: { series?: Array<{ name?: string; data?: number[][]; markLine?: { data?: Array<{ name?: string; yAxis?: number }> } }> }; onChartClick?: (params: unknown) => void; onDataZoom?: (params: unknown) => void; onAxisPointerUpdate?: (params: unknown) => void; onPointerLeave?: () => void }) => {
     const candles = option?.series?.find(item => item.name === 'K 线')?.data ?? []
     const latestClose = candles.at(-1)?.[1]
     return <div
       role="img"
       aria-label={ariaLabel ?? 'ECharts 图表'}
       data-latest-kline-close={latestClose ?? ''}
+      data-current-fair-value={option?.series?.flatMap(item => item.markLine?.data ?? []).find(item => item.name === '当前大师价值')?.yAxis ?? ''}
       onClick={() => onChartClick?.({ data: { sectorCode: 'BK0475', name: '电子' } })}
       onDoubleClick={() => onDataZoom?.({ start: 0, end: 100, startValue: 0, endValue: 1 })}
       onMouseMove={() => onAxisPointerUpdate?.({ axesInfo: [{ axisDim: 'x', axisIndex: 0, value: '2026-08-14' }] })}
@@ -640,7 +641,9 @@ describe('HanaiWorkbench old-client parity', () => {
   })
 
   it('deep-links to the old stock layout with daily K-line and a separate valuation curve', async () => {
-    renderAt('/stock/1.600519')
+    renderAt('/stock/1.600519', makeClient({
+      'security.quote': () => ({ quote: { ...watchQuote, price: 1508 }, metrics: null, sources: { quote: fresh, metrics: null } }),
+    }))
     await screen.findByRole('heading', { name: '贵州茅台' })
 
     expect(window.location.hash).toBe('#/stock/1.600519')
@@ -669,7 +672,28 @@ describe('HanaiWorkbench old-client parity', () => {
     expect(screen.getByText('大师价值')).not.toBeNull()
     expect(screen.getByRole('heading', { name: '价值曲线' })).not.toBeNull()
     expect(screen.getByRole('img', { name: '价格与大师价值曲线' })).not.toBeNull()
+    expect(screen.getByRole('img', { name: '日K线图' }).getAttribute('data-current-fair-value')).toBe('1450')
     expect(screen.getByText(/价值线末端为供应商预测/)).not.toBeNull()
+  })
+
+  it('adds the current fair value to an already loaded K line when valuation arrives later', async () => {
+    const valuation = deferred<{ valuation: StockDetail['valuation']; meta: ProviderMeta }>()
+    renderAt('/stock/1.600519', makeClient({ 'security.valuation': () => valuation.promise }))
+    const chart = await screen.findByRole('img', { name: '日K线图' })
+    expect(chart.getAttribute('data-current-fair-value')).toBe('')
+
+    await act(async () => {
+      valuation.resolve({
+        valuation: {
+          ...stockDetail.valuation!,
+          medps: 1458,
+          series: { price: [['2026-08-15', 1500]], medps: [['2028-08-15', 2000]] },
+        },
+        meta: fresh,
+      })
+      await valuation.promise
+    })
+    expect(screen.getByRole('img', { name: '日K线图' }).getAttribute('data-current-fair-value')).toBe('1458')
   })
 
   it('finishes the chart loading state when the provider returns no bars', async () => {
@@ -694,6 +718,10 @@ describe('HanaiWorkbench old-client parity', () => {
       'security.quote': request => (request as { secId: string }).secId === bank.secId
         ? { quote: { ...watchQuote, ...bank, price: 10 }, metrics: null, sources: { quote: fresh, metrics: null } }
         : oldQuote.promise,
+      'security.valuation': request => ({
+        valuation: { ...stockDetail.valuation!, medps: (request as { secId: string }).secId === bank.secId ? 12 : 1450 },
+        meta: fresh,
+      }),
       'security.kline': request => {
         const { secId, period } = request as { secId: string; period: 'daily' | 'weekly' | 'monthly' }
         if (secId === group.secIds[0] && period === 'weekly') return oldWeekly.promise
@@ -717,6 +745,7 @@ describe('HanaiWorkbench old-client parity', () => {
     expect(window.location.hash).toBe('#/stock/0.000001')
     expect((screen.getByRole('combobox', { name: '从自选切换股票' }) as HTMLSelectElement).value).toBe(bank.secId)
     expect((await screen.findByRole('img', { name: '周K线图' })).getAttribute('data-latest-kline-close')).toBe('10')
+    await waitFor(() => expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-current-fair-value')).toBe('12'))
     expect(screen.getByRole('button', { name: '中线 MA20 / MA60' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('button', { name: '变盘点' }).getAttribute('aria-pressed')).toBe('false')
     expect(client.call).toHaveBeenCalledWith('security.kline', { secId: bank.secId, period: 'weekly' }, expect.any(AbortSignal))
@@ -727,6 +756,7 @@ describe('HanaiWorkbench old-client parity', () => {
     })
     expect(screen.getByRole('heading', { name: bank.name }).closest('header')?.textContent).toContain('10.00')
     expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-latest-kline-close')).toBe('10')
+    expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-current-fair-value')).toBe('12')
     expect((client.call as ReturnType<typeof vi.fn>).mock.calls.filter(([endpoint]) => endpoint === 'watch.securities')).toHaveLength(1)
 
     act(() => {
