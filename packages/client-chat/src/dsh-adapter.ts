@@ -4,6 +4,7 @@ import type { ISessions, SessionSnapshot, SessionFace as DshSessionFace } from '
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { PendingApproval } from '@deepseek-ai/dsh-client-ui-approval/client'
 import type { PendingQuestion } from '@deepseek-ai/dsh-client-ui-user-questions/client'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
@@ -79,6 +80,7 @@ export function createChatSessions(ctx: Context): ChatSessions {
           prompt: native.prompt.bind(native),
           cancel: native.cancel.bind(native),
           loadOlder: native.loadOlder.bind(native),
+          consumeOlder: native.consumeOlder.bind(native),
           loadThrough: native.loadThrough.bind(native),
           updateQueue: native.updateQueue.bind(native),
           rename: native.rename.bind(native),

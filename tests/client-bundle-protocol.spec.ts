@@ -125,7 +125,7 @@ describe.skipIf(bundleSource === undefined)('built DSH client bundle', () => {
     expect(plugin.inject).toSatisfy((value: unknown) => (
       Array.isArray(value) && value.every((item) => typeof item === 'string')
     ))
-    expect(plugin.inject).toEqual(expect.arrayContaining(['remote.credentials', 'remote.session']))
+    expect(plugin.inject).toEqual(expect.arrayContaining(['remote.credentials', 'remote.models', 'uiSession.sessionStatus']))
     expect(new Set(requested).size).toBeGreaterThan(0)
   })
 })

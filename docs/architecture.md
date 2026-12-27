@@ -2,7 +2,7 @@
 
 - 状态：核心架构已实现
 - 更新日期：2026-10-18
-- 当前运行版本：`@deepseek-ai/dsh@0.2.1-rc.2`（2026-10-18 完成适配）
+- 当前运行版本：`@deepseek-ai/dsh@0.3.0-rc.5`（Node.js 24.22.3 / React 19）
 - 首版 DSH 分析基线：`deepseek-harness@b150a551b8d465e31e418e1b2eaf5e79bbb7d28e`
 
 ## 1. 结论
@@ -426,7 +426,7 @@ Provider 传输层使用 Node/DSH Host 能力重写，不能继续依赖 Electro
 - 报告封存目录不作为 Agent cwd，也不授予 Agent 写权限。
 - 不沿用旧版 `danger-full-access + never`。
 - 网络 Provider 使用明确的目标和超时；错误消息在进入 UI 前脱敏。
-- Connection RPC 使用 DSH 0.2 的浏览器认证以及 Host/Origin 校验；默认监听 loopback。Hanai Profile 为 Connection 声明显式 `webServer` 依赖，使独立 `/hanai` 通道可以注册到同一个受认证保护的 Web 服务。
+- Connection RPC 使用 DSH 的浏览器认证以及 Host/Origin 校验；默认监听 loopback。Hanai Profile 为 Connection 声明显式 `webServer` 依赖，使独立 `/hanai` 通道可以注册到同一个受认证保护的 Web 服务。
 - 报告属于投资研究辅助内容，界面和导出均保留数据时点、不确定性和非收益承诺提示。
 
 ## 12. 测试策略

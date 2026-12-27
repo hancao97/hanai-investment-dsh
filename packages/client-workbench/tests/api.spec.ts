@@ -108,7 +108,7 @@ describe('HanaiClient DSH default model settings', () => {
     }, undefined)
   })
 
-  it('reads the provider/model catalog through the native DSH Session Remote', async () => {
+  it('reads the provider/model catalog through the DSH models Remote', async () => {
     const models = vi.fn().mockResolvedValue(apiOk({ groups: [{
       id: 'deepseek-official', name: 'DeepSeek', models: [],
     }], failures: [] }))
@@ -148,7 +148,7 @@ function makeClient(
       set: doubles.set ?? vi.fn(),
       unset: doubles.unset ?? vi.fn(),
     },
-    session: { modelCatalog: doubles.models ?? vi.fn() },
+    models: { catalog: doubles.models ?? vi.fn() },
   }
   const context = { get: () => connection, remote } as unknown as ClientContext
   return new HanaiClient(context)

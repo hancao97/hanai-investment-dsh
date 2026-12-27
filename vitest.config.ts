@@ -1,6 +1,15 @@
 import { defineConfig } from 'vitest/config'
+import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
+  resolve: {
+    alias: [{
+      // DSH resolves this package to its browser plugin exports. Its Node
+      // entry is now an empty Host plugin, so tests use the same Client source.
+      find: /^@deepseek-ai\/dsh-client-ui-primitives$/,
+      replacement: fileURLToPath(new URL('./node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts', import.meta.url)),
+    }],
+  },
   test: {
     environment: 'node',
     include: [

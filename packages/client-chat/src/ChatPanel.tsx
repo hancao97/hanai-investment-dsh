@@ -363,9 +363,7 @@ const SessionView = memo(function SessionView({
     ? '这条 Session 已被删除，历史仍可阅读。'
     : subagent?.address.mode === 'one-shot'
       ? '一次性子 Agent 对话不可继续。'
-      : subagent !== null && !subagent.parentAvailable
-        ? '父 Agent 当前不可用，暂时无法继续该子对话。'
-        : null
+      : null
   const readOnlyReason = externalReadOnlyReason ?? sessionReadOnlyReason
 
   return (
@@ -850,10 +848,16 @@ function CommandCard({ command }: { command: Extract<ChatNode, { kind: 'command'
 }
 
 function CompactionCard({ data }: { data: Extract<ChatNode, { kind: 'compaction' }>['data'] }) {
+  if (data.kind === 'compaction-progress') {
+    const label = data.status === 'running' ? '正在压缩上下文'
+      : data.status === 'interrupted' ? '上下文压缩已中断'
+        : data.error === undefined ? '上下文压缩已结束' : '上下文压缩失败'
+    return <div className={css.systemCard} role="status">{label}{data.status === 'ended' && data.error !== undefined && <div className={css.text}>{data.error}</div>}</div>
+  }
   return (
     <details className={css.systemCard}>
       <summary>上下文已压缩{data.shadowedItemCount === null ? '' : ` · ${data.shadowedItemCount} 项`}</summary>
-      {data.summary !== null && <div className={css.text}>{data.summary}</div>}
+      {data.shadowedTokenCount !== null && <div className={css.text}>已替换约 {data.shadowedTokenCount.toLocaleString()} tokens 的历史上下文。</div>}
     </details>
   )
 }

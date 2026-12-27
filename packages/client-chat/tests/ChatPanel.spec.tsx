@@ -13,6 +13,21 @@ import { DshChatPanel } from '../src/ChatPanel.tsx'
 afterEach(() => { cleanup() })
 
 describe('DshChatPanel', () => {
+  it.each([
+    [{ kind: 'compaction-progress', status: 'running' }, '正在压缩上下文'],
+    [{ kind: 'compaction-progress', status: 'interrupted' }, '上下文压缩已中断'],
+    [{ kind: 'compaction-progress', status: 'ended', error: '摘要生成失败' }, '上下文压缩失败'],
+    [{ kind: 'compaction', shadowedItemCount: 8, shadowedTokenCount: 1200 }, '上下文已压缩 · 8 项'],
+  ])('distinguishes compaction lifecycle state: %j', (data, label) => {
+    const harness = makeHarness([{ key: 'compaction-1', kind: 'compaction', data }], false)
+    render(<DshChatPanel sessions={harness.sessions} sessionId="session-1" />)
+    expect(screen.getByText(label)).not.toBeNull()
+    if ('status' in data && data.status === 'running') {
+      expect(screen.queryByText('上下文已压缩')).toBeNull()
+    }
+    if ('error' in data) expect(screen.getByText('摘要生成失败')).not.toBeNull()
+  })
+
   it('waits for the first DSH session list before retaining a deep-linked conversation', async () => {
     const harness = makeHarness([assistantNode('已有历史已恢复', 'settled')], false)
     const readyList = harness.sessions.list.getSnapshot()
@@ -196,7 +211,6 @@ describe('DshChatPanel', () => {
     const harness = makeHarness([], true, {
       subagent: {
         address: { mode: 'continuable' },
-        parentAvailable: true,
       } as never,
     })
     render(<DshChatPanel sessions={harness.sessions} sessionId="session-1" />)
@@ -438,7 +452,7 @@ function makeHarness(
     loadOlder,
     rename: vi.fn(),
     command: vi.fn(),
-    readAttachment: vi.fn(),
+    readAttachment: vi.fn(), consumeOlder: vi.fn(),
   } as unknown as SessionFace
   const listSnapshot = {
     ids: listed ? [sessionId] : [],

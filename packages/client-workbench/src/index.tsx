@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { HanaiWorkbench } from './app.tsx'
 import { HanaiClient } from './api.ts'
 
-export const inject = ['slots', 'sessions', 'connection', 'remote', 'remote.credentials', 'remote.session', 'uiConversation', 'uiSession']
+export const inject = ['slots', 'sessions', 'connection', 'remote', 'remote.credentials', 'remote.models', 'uiConversation', 'uiSession', 'uiSession.sessionStatus']
 
 interface WorkbenchInjected {
   client: HanaiClient

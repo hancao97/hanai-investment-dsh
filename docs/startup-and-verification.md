@@ -1,6 +1,6 @@
 # Hanai Worth · 值见 DSH 启动与验收报告
 
-> 最近适配验收：2026-10-18；首版验收：2026-08-23
+> 最近适配版本：DSH 0.3.0-rc.5；首版验收：2026-08-23
 
 ## 1. 结论
 
@@ -10,9 +10,9 @@ Hanai Worth · 值见当前以兼容包名 `hanai-investment-dsh` 和独立 DSH 
 
 | 组件 | 实测版本 |
 | --- | --- |
-| Node.js | `v22.22.0` |
+| Node.js | `v24.22.3` |
 | pnpm | `11.7.0` |
-| DeepSeek Harness | `0.2.1-rc.2` |
+| DeepSeek Harness | `0.3.0-rc.5` |
 | Profile | `hanai-investment` |
 | 默认监听 | `http://127.0.0.1:3080` |
 
@@ -26,10 +26,10 @@ pnpm --version
 
 ## 3. 首次安装与启动
 
-在仓库根目录执行：
+先使用满足版本要求的 Node.js；nvm 用户在仓库根目录执行 `nvm install`、`nvm use`。然后执行：
 
 ```bash
-npm install -g @deepseek-ai/dsh@0.2.1-rc.2
+npm install -g @deepseek-ai/dsh@0.3.0-rc.5
 pnpm install --frozen-lockfile
 pnpm run build
 pnpm run profile:install -- --package .
@@ -37,7 +37,7 @@ pnpm run profile:verify
 dsh --profile hanai-investment
 ```
 
-终端出现以下输出后，使用终端中的完整地址首次打开浏览器。DSH 0.2 会用启动 token 换取浏览器会话，再重定向到不含 token 的地址：
+终端出现以下输出后，使用终端中的完整地址首次打开浏览器。DSH 会用启动 token 换取浏览器会话，再重定向到不含 token 的地址：
 
 ```text
 dsh web: http://127.0.0.1:3080/?token=<本次启动 token>
@@ -48,7 +48,7 @@ dsh web: http://127.0.0.1:3080/?token=<本次启动 token>
 1. 安装当前 Hanai 插件包；
 2. 把 Bundle 顺序规范化为 `@deepseek-ai/dsh-base` → `@deepseek-ai/dsh-web-app` → `hanai-investment-dsh`；
 3. 从 Profile dependencies 中移除早期版本错误安装的 `@deepseek-ai/dsh-web-app`，再由 pnpm 清理它带入的本地 DSH runtime 副本；
-4. 使用当前 CLI 的内存模块解析机制，校验 Profile 与 `dsh-agent-loop` 解析到同一个真实 `@deepseek-ai/dsh-tools` 模块。
+4. 使用当前 CLI 的内存模块解析机制，校验 Profile 与 Session Controller 解析到同一个真实 `@deepseek-ai/dsh-session` 模块。
 
 Base 和 Web App 是当前 DSH CLI 自带的 installation-owned Bundle，不应安装成 Profile dependency。Profile 中只保留 `hanai-investment-dsh` 这一项直接依赖。
 
@@ -105,7 +105,7 @@ pnpm run check
 
 它依次覆盖 TypeScript、单元/集成测试、Host 与 Client 生产构建、npm tarball allowlist、DSH ModuleLoader 协议、source map、三方许可证、私有绝对路径和旧数据路径隔离。
 
-首版最终运行结果（2026-08-23；本次适配结果见第 12 节）：
+首版最终运行结果（2026-08-23；当前适配结果见第 17 节）：
 
 | 门禁 | 结果 |
 | --- | --- |
@@ -319,3 +319,27 @@ CLI、Hanai 的 DSH peer/dev dependencies 和 Profile 安装器统一锁定 `0.2
 | 重启与页面 | 重启后恢复测试消息、工具记录及回复；自选列表和详情页下拉切换通过；正式服务重新监听 3080，设置页连接、模型目录及凭据状态正常 |
 
 切换前备份 DSH 配置与 Session、Hanai 数据、旧 CLI、旧构建和源码快照至本机 `~/.hanai-backups/`。本轮真实模型检查限于最小工具调用，不重新执行证券研判或改写既有报告。新版模型目录使用上游定义；后续 DSH 版本仍需重新验收后才能放宽版本约束。
+
+## 17. DSH 0.3.0 兼容升级
+
+本轮按 npm 官方 registry 的 `latest` 选择 `0.3.0-rc.5`，没有选择 `next` 的 0.4 系列。CLI、包内 `engines.dsh`、DSH peer/dev dependencies 和安装器锁定同一版本；运行时要求随上游调整为 Node.js `^24.22.3 || >=26.13.1`，新增 `.nvmrc`，客户端同步 React 19、Cordis 4.2.1、Schemastery 3.20.1。
+
+主要适配：
+
+- 模型目录改为 `remote.models.catalog()`，类型由 Settings Controller 提供；
+- Host 通过 `sessionController.events()` 读取有消息数量上限的冷会话历史，解包 `records[].event`，无需启动 Agent；
+- 显式加载 `dsh-client-ui-session-status` 并声明 `uiSession.sessionStatus` 服务，补齐 `consumeOlder`；删除上游已移除的 `parentAvailable` 状态依赖；
+- 区分上下文压缩的运行、中断、失败和已提交状态；提交后使用上游提供的条目及 token 数，不访问已移除的内联摘要字段；
+- 单元测试将 Markdown primitive 解析到浏览器源码，避免把新版空 Host 入口误当成 React 组件；生产构建仍通过 DSH ModuleLoader 使用浏览器插件导出；
+- npm 发布门禁改用 JSON packlist，兼容 Node 24 自带的新 npm 输出格式；runtime identity 改验 Profile 与 Session Controller 使用同一 Session 模块。
+
+| 验证 | 结果 |
+| --- | --- |
+| 完整检查 | `pnpm run check` 通过：类型检查、Host/Client/Profile tools 生产构建、30 个测试文件的 234 项测试、105 个发布文件检查 |
+| 依赖和装配 | `pnpm peers check` 无问题；`profile:install`、`profile:verify` 通过 |
+| 正式服务 | Node.js 24.22.3 下的 DSH 0.3.0-rc.5 成功监听 loopback 3080；npm 安装后补齐原生依赖构建 |
+| 认证与资源 | 启动 URL 返回 303 并签发 Cookie；认证主页和含 Hanai 的组合前端资源返回 200；未认证业务请求返回 401 |
+| 业务 API | bootstrap、自选列表、研判列表、专家对谈列表、默认模型与诊断读取通过；模型目录返回 1 个 provider、无 catalog failure；既有会话历史读取通过 |
+| 数据保留 | 与启动前私有本地备份比较，9 张业务表的逻辑记录及 120 份 Markdown 文件内容一致；官方 `web` Profile 的 manifest/patch 未变 |
+
+本轮没有发送真实模型请求，也没有改写既有报告。浏览器自动化连接未完成实际页面验收，因此不把单元测试和 HTTP 资源检查表述为真实浏览器渲染通过。私有备份保存在本机 `~/.hanai-dsh-upgrade-backup-*`，不进入 Git 或 npm 包。

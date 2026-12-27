@@ -27,7 +27,7 @@ function harness() {
     sessionId: 'session-1',
     projections: { faceOf: vi.fn(() => inbox) },
     beginSubmission: vi.fn(), prompt: vi.fn().mockResolvedValue({ ok: true }),
-    cancel: vi.fn(), loadOlder: vi.fn(), loadThrough: vi.fn(), updateQueue: vi.fn(),
+    cancel: vi.fn(), loadOlder: vi.fn(), consumeOlder: vi.fn(), loadThrough: vi.fn(), updateQueue: vi.fn(),
     rename: vi.fn(), command: vi.fn(), readAttachment: vi.fn(),
   }
   const release = vi.fn()
@@ -43,7 +43,7 @@ function harness() {
   return { context, lifecycle, chat, inbox, status, native, release, retain, conversation, binding, reference }
 }
 
-describe('DSH 0.2 chat source ownership', () => {
+describe('DSH 0.3 chat source ownership', () => {
   it('retains an explicit session and joins separately published transcript, inbox, and interaction state', () => {
     const h = harness()
     const reference = createChatSessions(h.context).retain('session-1' as SessionId)
@@ -52,6 +52,8 @@ describe('DSH 0.2 chat source ownership', () => {
     const before = reference.session.getSnapshot()
     expect(reference.session.getSnapshot()).toBe(before)
     expect(before.chat.order).toEqual(['assistant-1'])
+    reference.session.consumeOlder()
+    expect(h.native.consumeOlder).toHaveBeenCalledOnce()
     expect(before.queue).toEqual([
       { id: 'queue-1', placement: 'queued', text: '下一问', preview: '下一问' },
       { id: 'steer-1', placement: 'steering', text: '立即补充', preview: '立即补充' },

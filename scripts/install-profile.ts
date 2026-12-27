@@ -48,7 +48,7 @@ writeManifestAtomic(profileManifestPath, normalizedManifest)
 
 // DSH resolves in-box bundles from its own installation first. Keeping the Web
 // app in dsh.profile.bundles while removing it from dependencies prevents a
-// profile-local dsh-tools copy from shadowing the agent loop's service symbols.
+// profile-local runtime copy from shadowing the Session controller's services.
 run(options.dshBin, [
   'plugin',
   '--profile',

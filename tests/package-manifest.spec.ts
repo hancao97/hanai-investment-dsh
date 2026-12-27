@@ -41,14 +41,16 @@ const EXPECTED_CLIENT_INJECT = [
   '@deepseek-ai/dsh-client-ui-chat',
   '@deepseek-ai/dsh-client-ui-approval',
   '@deepseek-ai/dsh-client-ui-user-questions',
+  '@deepseek-ai/dsh-client-ui-session-status',
 ]
 
-const DSH_PEER_RANGE = '0.2.1-rc.2'
-const DSH_DEV_VERSION = '0.2.1-rc.2'
+const DSH_PEER_RANGE = '0.3.0-rc.5'
+const DSH_DEV_VERSION = '0.3.0-rc.5'
 const DYNAMIC_DSH_PEERS = [
   '@deepseek-ai/dsh-agent-default-model',
   '@deepseek-ai/dsh-api-remotes',
   '@deepseek-ai/dsh-api-session-controller',
+  '@deepseek-ai/dsh-api-settings-controller',
   '@deepseek-ai/dsh-api-workspace-controller',
   '@deepseek-ai/dsh-client-connection',
   '@deepseek-ai/dsh-client-ui-approval',
@@ -56,6 +58,7 @@ const DYNAMIC_DSH_PEERS = [
   '@deepseek-ai/dsh-client-ui-conversation',
   '@deepseek-ai/dsh-client-ui-layout',
   '@deepseek-ai/dsh-client-ui-session',
+  '@deepseek-ai/dsh-client-ui-session-status',
   '@deepseek-ai/dsh-client-ui-user-questions',
   '@deepseek-ai/dsh-host-webserver',
   '@deepseek-ai/dsh-session',

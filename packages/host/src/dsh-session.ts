@@ -65,7 +65,11 @@ export class DshSessionGateway {
   }
 
   async history(sessionId: string, maxMessages = 10): Promise<SessionEvent[]> {
-    const { events } = await this.ctx.sessionController.inspect(SessionId(sessionId))
+    const page = await this.ctx.sessionController.events({
+      address: { kind: 'session', sessionId: SessionId(sessionId) },
+      maxMessages,
+    }, new AbortController().signal)
+    const events = page.records.map(record => record.event as SessionEvent)
     let messages = 0
     for (let index = events.length - 1; index >= 0; index -= 1) {
       const event = events[index]!

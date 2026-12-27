@@ -47,6 +47,7 @@ const EXPECTED_INJECT = [
   '@deepseek-ai/dsh-client-ui-chat',
   '@deepseek-ai/dsh-client-ui-approval',
   '@deepseek-ai/dsh-client-ui-user-questions',
+  '@deepseek-ai/dsh-client-ui-session-status',
 ] as const
 
 // Keep the forbidden sentinel out of this verifier's own source text. This
@@ -286,7 +287,7 @@ function walkFiles(root: string): string[] {
 
 function npmDryRunFiles(): string[] {
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-  const result = spawnSync(npm, ['pack', '--dry-run', '--ignore-scripts', '--loglevel', 'notice'], {
+  const result = spawnSync(npm, ['pack', '--dry-run', '--ignore-scripts', '--json'], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8',
     maxBuffer: 10 * 1024 * 1024,
@@ -297,19 +298,14 @@ function npmDryRunFiles(): string[] {
     `npm pack --dry-run failed with status ${result.status ?? 'unknown'}\n${result.stderr.trim()}`,
   )
 
-  // npm 7's `pack --json` prints only the tarball name, while newer npm emits
-  // structured JSON. The notice-level Contents block is stable across both
-  // and preserves Unicode paths, so parse that actual packlist instead.
-  const contentsStart = '=== Tarball Contents ==='
-  const contentsEnd = '=== Tarball Details ==='
-  const report = result.stderr.includes(contentsStart) ? result.stderr : result.stdout
-  const lines = report.split(/\r?\n/)
-  const start = lines.findIndex((line) => line.includes(contentsStart))
-  const end = lines.findIndex((line, index) => index > start && line.includes(contentsEnd))
-  invariant(start >= 0 && end > start, `npm pack --dry-run did not report a Contents block\n${report}`)
-  const paths = lines.slice(start + 1, end).flatMap((line) => {
-    const match = /^npm notice\s+\S+\s+(.+?)\s*$/.exec(line)
-    return match?.[1] === undefined ? [] : [match[1]]
+  // Node 24 ships modern npm, whose human-readable Contents headings changed.
+  // Verify the actual JSON packlist instead of depending on notice formatting.
+  const report: unknown = JSON.parse(result.stdout)
+  invariant(Array.isArray(report) && report.length === 1 && isJsonObject(report[0]), 'npm pack must describe exactly one package')
+  invariant(report[0].name === PACKAGE_NAME && Array.isArray(report[0].files), 'npm pack returned an unexpected package or no file list')
+  const paths = report[0].files.map((file: unknown) => {
+    invariant(isJsonObject(file) && typeof file.path === 'string' && file.path !== '', 'npm pack returned an invalid file entry')
+    return file.path
   })
   invariant(paths.length > 0, 'npm pack --dry-run reported an empty package')
   invariant(new Set(paths).size === paths.length, 'npm pack report contains duplicate file paths')
@@ -320,8 +316,7 @@ export function main(): void {
   const manifest = readJsonObject(resolve(PROJECT_ROOT, 'package.json'))
   verifyManifest(manifest)
   const packedFiles = npmDryRunFiles()
-  // npm 7 may run prepare despite --ignore-scripts, so inspect the artifact
-  // after the dry-run and prove the exact bytes the packlist just selected.
+  // Inspect after the dry-run to prove the exact bytes selected by the packlist.
   verifyClientBundle(resolve(PROJECT_ROOT, 'lib/client.js'))
   verifyPackedArtifacts(packedFiles)
   console.log(`verify-package: ${packedFiles.length} packed files conform`)

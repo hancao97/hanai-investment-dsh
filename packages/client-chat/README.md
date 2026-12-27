@@ -1,6 +1,6 @@
 # Hanai client chat
 
-Standalone React presentation for a DeepSeek Harness 0.2.1-rc.2 Session. It uses
+Standalone React 19 presentation for a DeepSeek Harness 0.3.0-rc.5 Session. It uses
 DSH-owned history/live projections and Agent actions with Hanai's own chat rows
 and composer. Shared DSH Markdown primitives render rich text.
 
@@ -52,7 +52,8 @@ The lower-level `DshChatPanel` accepts `sessions` directly, and
 - `@deepseek-ai/dsh-api-session-controller/client` for Session references and actions;
 - `@deepseek-ai/dsh-client-ui-conversation/client` and `dsh-client-ui-chat/client`
   for the folded Chat target and node contracts;
-- `@deepseek-ai/dsh-client-ui-session/client` for pending interaction selection;
+- `@deepseek-ai/dsh-client-ui-session/client` and `dsh-client-ui-session-status/client`
+  for pending interaction selection;
 - `@deepseek-ai/dsh-client-ui-approval/client` and `dsh-client-ui-user-questions/client`
   for the native answerable request carriers;
 - `@deepseek-ai/dsh-client-ui-primitives` for shared Markdown rendering.
@@ -62,3 +63,9 @@ presentation package. Other DSH contracts are type-only imports; the deployment
 loads the matching service plugins before activating Hanai.
 
 Styles are a local CSS Module inlined by the repository's DSH client bundler.
+
+DSH 0.3 exposes history through message-aligned `session.events` pages; the
+Host does not activate an Agent to read history. The browser adapter also forwards
+`consumeOlder` and explicitly depends on `uiSession.sessionStatus`. Automatic
+compaction distinguishes running, interrupted, failed and committed checkpoints;
+checkpoint payloads expose counts rather than the former inline summary text.

@@ -482,7 +482,7 @@ describe('HanaiWorkbench old-client parity', () => {
   it('restores watch columns, default added-date sort, three-state sorting, and group manager', async () => {
     renderAt('/watch')
     await screen.findByRole('heading', { name: '自选与发现' })
-    const table = screen.getByRole('table')
+    const table = await screen.findByRole('table')
     expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent?.trim())).toEqual([
       '名称', '最新价', '涨跌幅', '成交额', '换手率', '总市值', 'PE(动)', 'PB', '合理估值', '距现价', '加入日期 ↓', '加入以来', '',
     ])
