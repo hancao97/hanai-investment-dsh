@@ -395,10 +395,10 @@ describe('legacy-compatible chart options', () => {
         markLine: {
           symbol: 'none',
           data: [{
-            name: '当前大师价值',
+            name: '当前价值',
             yAxis: 149.58,
             lineStyle: { color: LIGHT_CHART_PALETTE.gold, type: 'dashed' },
-            label: { show: true, formatter: '当前大师价值 ¥149.58', position: 'insideEndTop' },
+            label: { show: true, formatter: '当前价值 ¥149.58', position: 'insideEndTop' },
           }],
         },
       })
@@ -416,7 +416,7 @@ describe('legacy-compatible chart options', () => {
       { time: '09:30', price: 141.3, avgPrice: 140, volume: 100 },
     ], 136.49, DARK_CHART_PALETTE, 149.58))
     expect(option.series?.find(item => item.name === '价格')?.markLine).toMatchObject({
-      data: [{ yAxis: 136.49 }, { name: '当前大师价值', yAxis: 149.58, label: { show: true } }],
+      data: [{ yAxis: 136.49 }, { name: '当前价值', yAxis: 149.58, label: { show: true } }],
     })
     expect(option.series?.find(item => item.name === '成交量')?.markLine).toBeUndefined()
   })

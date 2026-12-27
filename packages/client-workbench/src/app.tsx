@@ -873,6 +873,7 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
   const [chartLoading, setChartLoading] = useState<Partial<Record<StockChart, boolean>>>({ daily: true })
   const [klineMaMode, setKlineMaMode] = useState<KlineMaMode>('short')
   const [turningMarkersVisible, setTurningMarkersVisible] = useState(true)
+  const [fairValueVisible, setFairValueVisible] = useState(true)
   const [groups, setGroups] = useState(bootstrapGroups)
   const [watchSecurities, setWatchSecurities] = useState<SecurityMaster[]>([])
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
@@ -1136,11 +1137,12 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
   const palette = getChartPalette(theme)
   const chartOption = useMemo(() => {
     if (detail === null) return null
+    const currentFairValue = fairValueVisible ? detail.valuation?.medps ?? null : null
     if (chart === 'trend') {
-      return buildTrendOption(detail.trend, detail.trendPrevClose ?? detail.quote?.prevClose ?? detail.metrics?.prevClose ?? null, palette, detail.valuation?.medps ?? null)
+      return buildTrendOption(detail.trend, detail.trendPrevClose ?? detail.quote?.prevClose ?? detail.metrics?.prevClose ?? null, palette, currentFairValue)
     }
-    return buildKlineOption(detail[chart], palette, chart === 'daily' ? dailyViewWindow : null, klineMaMode, chart, turningMarkersVisible, detail.valuation?.medps ?? null)
-  }, [chart, dailyViewWindow, detail?.daily, detail?.metrics?.prevClose, detail?.monthly, detail?.quote?.prevClose, detail?.trend, detail?.trendPrevClose, detail?.valuation?.medps, detail?.weekly, klineMaMode, palette, turningMarkersVisible])
+    return buildKlineOption(detail[chart], palette, chart === 'daily' ? dailyViewWindow : null, klineMaMode, chart, turningMarkersVisible, currentFairValue)
+  }, [chart, dailyViewWindow, detail?.daily, detail?.metrics?.prevClose, detail?.monthly, detail?.quote?.prevClose, detail?.trend, detail?.trendPrevClose, detail?.valuation?.medps, detail?.weekly, fairValueVisible, klineMaMode, palette, turningMarkersVisible])
 
   if (detail === null) return <Page><PageSkeleton cards={5} /></Page>
 
@@ -1191,7 +1193,17 @@ function StockPage({ client, secId, theme, groups: bootstrapGroups, onGroups, on
     <div className={styles['stockDetailGrid']}>
       <div className={styles['stockMainColumn']}>
         <article className={styles['card']}>
-          <PanelHead title="价格走势" hint={`${chart === 'trend' ? '分时均价' : '前复权'} · ${chartMeta?.sourceName ?? '来源未知'}${chart === 'daily' ? ` · ${dailyHasMore ? '左拖加载更早数据' : '已加载完整历史'}` : chart === 'weekly' || chart === 'monthly' ? ' · 完整历史' : ''}`} extra={<div className={styles['buttonGroup']}>{([['trend', '分时'], ['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([id, label]) => <button key={id} className={chart === id ? styles['buttonSelected'] : styles['button']} onClick={() => setChart(id)}>{label}</button>)}</div>} />
+          <PanelHead title="价格走势" hint={`${chart === 'trend' ? '分时均价' : '前复权'} · ${chartMeta?.sourceName ?? '来源未知'}${chart === 'daily' ? ` · ${dailyHasMore ? '左拖加载更早数据' : '已加载完整历史'}` : chart === 'weekly' || chart === 'monthly' ? ' · 完整历史' : ''}`} extra={<div className={`${styles['buttonGroup']} ${styles['priceChartControls']}`}>
+            <button
+              type="button"
+              aria-label="当前价值"
+              aria-pressed={fairValueVisible}
+              className={fairValueVisible ? styles['buttonSelected'] : styles['button']}
+              onClick={() => setFairValueVisible(visible => !visible)}
+              title={fairValueVisible ? '隐藏当前价值线' : '显示当前价值线'}
+            >当前价值</button>
+            {([['trend', '分时'], ['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([id, label]) => <button key={id} className={chart === id ? styles['buttonSelected'] : styles['button']} onClick={() => setChart(id)}>{label}</button>)}
+          </div>} />
           {chart !== 'trend' && <div className={styles['klineMaBar']}>
             <div className={styles['klineMaModes']} role="group" aria-label="均线组合模式">
               <span>均线组合</span>

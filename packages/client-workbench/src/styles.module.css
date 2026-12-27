@@ -284,6 +284,7 @@
 .app :where(button:disabled) { cursor: not-allowed; opacity: .45; }
 .buttonPrimary:disabled { border-color: var(--button-disabled-border) !important; color: var(--button-disabled-text); background: var(--button-disabled-bg); box-shadow: none; transform: none; opacity: 1; }
 .buttonGroup { display: flex; gap: 5px; }
+.priceChartControls { flex-wrap: wrap; justify-content: flex-end; padding: 6px 0; }
 .buttonGroup .button,
 .buttonGroup .buttonPrimary,
 .buttonGroup .buttonSelected { min-height: 25px; padding: 0 9px; border-radius: 6px; }

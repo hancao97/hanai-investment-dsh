@@ -28,7 +28,7 @@ vi.mock('../src/echarts.tsx', () => ({
       role="img"
       aria-label={ariaLabel ?? 'ECharts 图表'}
       data-latest-kline-close={latestClose ?? ''}
-      data-current-fair-value={option?.series?.flatMap(item => item.markLine?.data ?? []).find(item => item.name === '当前大师价值')?.yAxis ?? ''}
+      data-current-fair-value={option?.series?.flatMap(item => item.markLine?.data ?? []).find(item => item.name === '当前价值')?.yAxis ?? ''}
       onClick={() => onChartClick?.({ data: { sectorCode: 'BK0475', name: '电子' } })}
       onDoubleClick={() => onDataZoom?.({ start: 0, end: 100, startValue: 0, endValue: 1 })}
       onMouseMove={() => onAxisPointerUpdate?.({ axesInfo: [{ axisDim: 'x', axisIndex: 0, value: '2026-08-14' }] })}
@@ -676,6 +676,29 @@ describe('HanaiWorkbench old-client parity', () => {
     expect(screen.getByText(/价值线末端为供应商预测/)).not.toBeNull()
   })
 
+  it('toggles the current fair-value line and preserves visibility across chart periods', async () => {
+    renderAt('/stock/1.600519', makeClient({
+      'security.kline': request => ({ period: (request as { period: string }).period, bars: stockDetail.daily, meta: fresh, hasMore: false }),
+    }))
+    const toggle = await screen.findByRole('button', { name: '当前价值', pressed: true })
+    await waitFor(() => expect(screen.getByRole('img', { name: '日K线图' }).getAttribute('data-current-fair-value')).toBe('1450'))
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.textContent).toBe('当前价值')
+    expect(screen.getByRole('img', { name: '日K线图' }).getAttribute('data-current-fair-value')).toBe('')
+    for (const [button, chart] of [['周K', '周K线图'], ['月K', '月K线图'], ['分时', '分时价格图']] as const) {
+      fireEvent.click(screen.getByRole('button', { name: button }))
+      expect((await screen.findByRole('img', { name: chart })).getAttribute('data-current-fair-value')).toBe('')
+      expect(screen.getByRole('button', { name: '当前价值' }).getAttribute('aria-pressed')).toBe('false')
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: '当前价值' }))
+    expect(screen.getByRole('img', { name: '分时价格图' }).getAttribute('data-current-fair-value')).toBe('1450')
+    fireEvent.click(screen.getByRole('button', { name: '日K' }))
+    expect((await screen.findByRole('img', { name: '日K线图' })).getAttribute('data-current-fair-value')).toBe('1450')
+  })
+
   it('adds the current fair value to an already loaded K line when valuation arrives later', async () => {
     const valuation = deferred<{ valuation: StockDetail['valuation']; meta: ProviderMeta }>()
     renderAt('/stock/1.600519', makeClient({ 'security.valuation': () => valuation.promise }))
@@ -739,13 +762,15 @@ describe('HanaiWorkbench old-client parity', () => {
     fireEvent.click(screen.getByRole('button', { name: '周K' }))
     fireEvent.click(screen.getByRole('button', { name: '中线 MA20 / MA60' }))
     fireEvent.click(screen.getByRole('button', { name: '变盘点' }))
+    fireEvent.click(screen.getByRole('button', { name: '当前价值' }))
     fireEvent.change(selector, { target: { value: bank.secId } })
 
     await screen.findByRole('heading', { name: bank.name })
     expect(window.location.hash).toBe('#/stock/0.000001')
     expect((screen.getByRole('combobox', { name: '从自选切换股票' }) as HTMLSelectElement).value).toBe(bank.secId)
     expect((await screen.findByRole('img', { name: '周K线图' })).getAttribute('data-latest-kline-close')).toBe('10')
-    await waitFor(() => expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-current-fair-value')).toBe('12'))
+    expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-current-fair-value')).toBe('')
+    expect(screen.getByRole('button', { name: '当前价值' }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByRole('button', { name: '中线 MA20 / MA60' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('button', { name: '变盘点' }).getAttribute('aria-pressed')).toBe('false')
     expect(client.call).toHaveBeenCalledWith('security.kline', { secId: bank.secId, period: 'weekly' }, expect.any(AbortSignal))
@@ -756,7 +781,9 @@ describe('HanaiWorkbench old-client parity', () => {
     })
     expect(screen.getByRole('heading', { name: bank.name }).closest('header')?.textContent).toContain('10.00')
     expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-latest-kline-close')).toBe('10')
-    expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-current-fair-value')).toBe('12')
+    expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-current-fair-value')).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: '当前价值' }))
+    await waitFor(() => expect(screen.getByRole('img', { name: '周K线图' }).getAttribute('data-current-fair-value')).toBe('12'))
     expect((client.call as ReturnType<typeof vi.fn>).mock.calls.filter(([endpoint]) => endpoint === 'watch.securities')).toHaveLength(1)
 
     act(() => {

@@ -277,13 +277,13 @@ function fairValueGuide(value: number | null, palette: ChartPalette) {
       max: ({ max }: { max: number }) => value > max ? value * 1.05 : null,
     },
     line: {
-      name: '当前大师价值',
+      name: '当前价值',
       yAxis: value,
       lineStyle: { color: palette.gold, type: 'dashed', width: 1.4 },
       label: {
         show: true,
         position: 'insideEndTop',
-        formatter: `当前大师价值 ¥${value.toFixed(2)}`,
+        formatter: `当前价值 ¥${value.toFixed(2)}`,
         color: palette.gold,
         backgroundColor: palette.tooltipBackground,
         borderColor: palette.gold,
